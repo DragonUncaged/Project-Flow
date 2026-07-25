@@ -186,10 +186,10 @@ supabase/migrations/                schema · RLS · realtime · hardening
 
 ## Deploy (Vercel)
 
-1. Push to GitHub and import the repo in Vercel.
-2. Set **Root Directory** to `projectflow` (if the repo root is the parent).
-3. Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-4. In Supabase **Authentication → URL Configuration**, add your Vercel URL so
+1. Import the repo in Vercel (the app is at the repo root — no root-directory
+   setting needed).
+2. Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+3. In Supabase **Authentication → URL Configuration**, add your Vercel URL so
    email links and OAuth redirects resolve.
 
 ---

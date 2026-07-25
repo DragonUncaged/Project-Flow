@@ -40,7 +40,11 @@ function LoginForm() {
       return;
     }
 
-    router.push(searchParams.get("next") ?? "/");
+    // Only allow same-origin paths — never absolute/protocol-relative URLs.
+    const next = searchParams.get("next");
+    const safeNext =
+      next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+    router.push(safeNext);
     router.refresh();
   }
 
