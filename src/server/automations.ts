@@ -1,7 +1,8 @@
 import { getDb, newId, now } from "@/server/db";
 import { badRequest, notFound } from "@/server/errors";
 import { projectWorkspace, requireAdmin, requireMember } from "@/server/permissions";
-import type { IssuePriority, IssueStatus } from "@/lib/database.types";
+import { requireStatus } from "@/server/statuses";
+import type { IssuePriority } from "@/lib/database.types";
 
 /**
  * Simple "when this happens, do that" rules per project, in the spirit of
@@ -25,8 +26,7 @@ export interface RuleRow {
 
 const TRIGGERS: Trigger[] = ["issue_created", "status_changed"];
 const ACTIONS: Action[] = ["assign_actor", "assign_user", "set_priority", "add_label", "set_status"];
-const STATUSES: IssueStatus[] = ["backlog", "todo", "in_progress", "in_review", "done"];
-const PRIORITIES: IssuePriority[] = ["urgent", "high", "medium", "low"];
+const PRIORITIES: IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
 
 export function listRules(userId: string, projectId: string) {
   requireMember(userId, projectWorkspace(projectId));
@@ -51,8 +51,7 @@ export function createRule(
 
   let triggerValue: string | null = null;
   if (trigger === "status_changed") {
-    triggerValue = String(input.trigger_value ?? "");
-    if (!STATUSES.includes(triggerValue as IssueStatus)) throw badRequest("Pick the status that starts the rule.");
+    triggerValue = requireStatus(projectId, input.trigger_value).key;
   }
 
   let actionValue: string | null = null;
@@ -74,8 +73,7 @@ export function createRule(
       if (actionValue.length < 1 || actionValue.length > 40) throw badRequest("Labels are 1 to 40 characters.");
       break;
     case "set_status":
-      actionValue = String(input.action_value ?? "");
-      if (!STATUSES.includes(actionValue as IssueStatus)) throw badRequest("Pick a status.");
+      actionValue = requireStatus(projectId, input.action_value).key;
       if (trigger === "status_changed") {
         throw badRequest("A status change can't set another status; that could loop.");
       }

@@ -241,4 +241,70 @@ export const MIGRATIONS: string[] = [
     insert into issues_fts (rowid, title, description) values (new.rowid, new.title, new.description);
   end;
   `,
+  /* 3: per-project workflow statuses; "No priority"; issues table rebuilt to drop the fixed status list */ `
+  create table project_statuses (
+    id text primary key,
+    project_id text not null references projects (id) on delete cascade,
+    key text not null,
+    name text not null check (length(name) between 1 and 40),
+    category text not null check (category in ('backlog', 'unstarted', 'started', 'completed', 'canceled')),
+    color text not null,
+    position real not null,
+    unique (project_id, key)
+  );
+  create index idx_project_statuses_project on project_statuses (project_id, position);
+
+  insert into project_statuses (id, project_id, key, name, category, color, position)
+  select lower(hex(randomblob(16))), p.id, d.key, d.name, d.category, d.color, d.position
+  from projects p cross join (
+    select 'backlog' as key, 'Backlog' as name, 'backlog' as category, '#6B7280' as color, 1 as position
+    union all select 'todo', 'Todo', 'unstarted', '#64748B', 2
+    union all select 'in_progress', 'In Progress', 'started', '#3B82F6', 3
+    union all select 'in_review', 'In Review', 'started', '#8B5CF6', 4
+    union all select 'done', 'Done', 'completed', '#10B981', 5
+    union all select 'canceled', 'Canceled', 'canceled', '#9CA3AF', 6
+  ) d;
+
+  create table issues_new (
+    id text primary key,
+    project_id text not null references projects (id) on delete cascade,
+    number integer not null,
+    title text not null check (length(title) between 1 and 255),
+    description text not null default '',
+    status text not null default 'todo',
+    priority text not null default 'medium'
+      check (priority in ('urgent', 'high', 'medium', 'low', 'none')),
+    assignee_id text references users (id) on delete set null,
+    reporter_id text not null references users (id),
+    labels text not null default '[]',
+    due_date text,
+    story_points integer check (story_points between 0 and 100),
+    parent_id text references issues (id) on delete cascade,
+    sort_order real not null default 0,
+    completed_at text,
+    created_at text not null,
+    updated_at text not null,
+    unique (project_id, number)
+  );
+  insert into issues_new (rowid, id, project_id, number, title, description, status, priority, assignee_id,
+    reporter_id, labels, due_date, story_points, parent_id, sort_order, completed_at, created_at, updated_at)
+  select rowid, id, project_id, number, title, description, status, priority, assignee_id,
+    reporter_id, labels, due_date, story_points, parent_id, sort_order, completed_at, created_at, updated_at
+  from issues;
+  drop table issues;
+  alter table issues_new rename to issues;
+  create index idx_issues_project on issues (project_id, sort_order);
+  create index idx_issues_assignee on issues (assignee_id);
+  create index idx_issues_parent on issues (parent_id);
+  create trigger issues_fts_insert after insert on issues begin
+    insert into issues_fts (rowid, title, description) values (new.rowid, new.title, new.description);
+  end;
+  create trigger issues_fts_delete after delete on issues begin
+    insert into issues_fts (issues_fts, rowid, title, description) values ('delete', old.rowid, old.title, old.description);
+  end;
+  create trigger issues_fts_update after update of title, description on issues begin
+    insert into issues_fts (issues_fts, rowid, title, description) values ('delete', old.rowid, old.title, old.description);
+    insert into issues_fts (rowid, title, description) values (new.rowid, new.title, new.description);
+  end;
+  `,
 ];

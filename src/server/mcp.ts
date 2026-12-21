@@ -8,6 +8,7 @@ import { HttpError } from "@/server/errors";
 import * as issues from "@/server/issues";
 import type { UserRow } from "@/server/mappers";
 import { projectWorkspace, requireMember } from "@/server/permissions";
+import { statusesForWorkspace } from "@/server/statuses";
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -105,16 +106,24 @@ const TOOLS: Tool[] = [
   },
   {
     name: "list_projects",
-    description: "List active projects in a workspace.",
+    description: "List active projects in a workspace, each with its workflow statuses.",
     inputSchema: {
       type: "object",
       properties: { workspace: str("Workspace id or slug") },
       required: ["workspace"],
     },
-    run: (user, args) =>
-      getDb()
-        .prepare("select id, key, name, description from projects where workspace_id = ? and status = 'active' order by name")
-        .all(workspaceIdFrom(user, args.workspace)),
+    run: (user, args) => {
+      const workspaceId = workspaceIdFrom(user, args.workspace);
+      const statuses = statusesForWorkspace(workspaceId);
+      return (
+        getDb()
+          .prepare("select id, key, name, description from projects where workspace_id = ? and status = 'active' order by name")
+          .all(workspaceId) as { id: string }[]
+      ).map((p) => ({
+        ...p,
+        statuses: (statuses[p.id] ?? []).map((s) => ({ key: s.key, name: s.name, category: s.category })),
+      }));
+    },
   },
   {
     name: "list_issues",
@@ -124,7 +133,7 @@ const TOOLS: Tool[] = [
       properties: {
         workspace: str("Workspace id or slug (needed when project is a key)"),
         project: str("Project id or key, e.g. MA"),
-        status: { type: "string", enum: ["backlog", "todo", "in_progress", "in_review", "done"] },
+        status: str("Status key from the project's workflow (see list_projects)"),
         assignee_email: str("Only issues assigned to this email"),
         limit: { type: "number", description: "Max issues (default 50)" },
       },
@@ -152,7 +161,7 @@ const TOOLS: Tool[] = [
     run: (user, args) =>
       issues
         .listWorkspaceIssues(user.id, workspaceIdFrom(user, args.workspace))
-        .filter((i) => i.assignee_id === user.id && i.status !== "done")
+        .filter((i) => i.assignee_id === user.id && !i.completed_at)
         .map(brief),
   },
   {
@@ -208,8 +217,8 @@ const TOOLS: Tool[] = [
         project: str("Project id or key"),
         title: str("Title"),
         description: str("Markdown description"),
-        status: { type: "string", enum: ["backlog", "todo", "in_progress", "in_review", "done"] },
-        priority: { type: "string", enum: ["urgent", "high", "medium", "low"] },
+        status: str("Status key from the project's workflow (see list_projects)"),
+        priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"] },
         labels: { type: "array", items: { type: "string" } },
         assignee_email: str("Assign to the member with this email"),
       },
@@ -240,8 +249,8 @@ const TOOLS: Tool[] = [
         workspace: str("Workspace id or slug (needed for keys)"),
         title: str("New title"),
         description: str("New description"),
-        status: { type: "string", enum: ["backlog", "todo", "in_progress", "in_review", "done"] },
-        priority: { type: "string", enum: ["urgent", "high", "medium", "low"] },
+        status: str("Status key from the project's workflow (see list_projects)"),
+        priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"] },
         labels: { type: "array", items: { type: "string" } },
         due_date: str("YYYY-MM-DD, or empty to clear"),
         assignee_email: str("Assign to this member; empty string to unassign"),

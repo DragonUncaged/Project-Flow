@@ -59,7 +59,7 @@ export function suggestAssignee(
   // Fall back to the least-loaded member.
   const openCounts = new Map<string, number>();
   for (const issue of issues) {
-    if (issue.assignee_id && issue.status !== "done") {
+    if (issue.assignee_id && !issue.completed_at) {
       openCounts.set(
         issue.assignee_id,
         (openCounts.get(issue.assignee_id) ?? 0) + 1,

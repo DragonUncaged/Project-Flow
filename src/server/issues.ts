@@ -3,6 +3,7 @@ import { getDb, newId, now } from "@/server/db";
 import { badRequest, forbidden, fromSqliteError, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
 import { findMentions, notify, subscribe, subscribersOf } from "@/server/notifications";
+import { defaultStatusKey, isClosedCategory, requireStatus } from "@/server/statuses";
 import { emitWebhook } from "@/server/webhooks";
 import {
   toActivity,
@@ -30,8 +31,7 @@ import type {
   TimeEntry,
 } from "@/lib/database.types";
 
-const STATUSES: IssueStatus[] = ["backlog", "todo", "in_progress", "in_review", "done"];
-const PRIORITIES: IssuePriority[] = ["urgent", "high", "medium", "low"];
+const PRIORITIES: IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
 const LINK_TYPES: IssueLinkType[] = ["blocks", "relates_to", "duplicates"];
 
 // ---------------------------------------------------------------------------
@@ -298,9 +298,8 @@ export function createIssue(
   requireWriter(userId, workspaceId);
   const db = getDb();
 
-  const status = (input.status ?? "todo") as IssueStatus;
+  const status = requireStatus(projectId, input.status ?? defaultStatusKey(projectId)).key as IssueStatus;
   const priority = (input.priority ?? "medium") as IssuePriority;
-  if (!STATUSES.includes(status)) throw badRequest("Unknown status.");
   if (!PRIORITIES.includes(priority)) throw badRequest("Unknown priority.");
 
   const labels = cleanLabels(input.labels ?? []);
@@ -329,7 +328,9 @@ export function createIssue(
   if (ruled.assignee_id && !input.assignee_id) values.assignee_id = ruled.assignee_id;
   if (ruled.priority && input.priority === undefined) values.priority = ruled.priority as IssuePriority;
   if (ruled.labels) values.labels = JSON.stringify(ruled.labels);
-  if (ruled.status && input.status === undefined) values.status = ruled.status as IssueStatus;
+  if (ruled.status && input.status === undefined) {
+    values.status = requireStatus(projectId, ruled.status).key as IssueStatus;
+  }
 
   const id = newId();
   const ts = now();
@@ -351,7 +352,7 @@ export function createIssue(
       project_id: projectId,
       number,
       reporter_id: userId,
-      completed_at: values.status === "done" ? ts : null,
+      completed_at: isClosedCategory(requireStatus(projectId, values.status).category) ? ts : null,
       ts,
     });
     logActivity({
@@ -418,8 +419,7 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
         next.description = cleanDescription(value);
         break;
       case "status":
-        if (!STATUSES.includes(value as IssueStatus)) throw badRequest("Unknown status.");
-        next.status = value;
+        next.status = requireStatus(projectId, value).key;
         break;
       case "priority":
         if (!PRIORITIES.includes(value as IssuePriority)) throw badRequest("Unknown priority.");
@@ -466,7 +466,9 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
 
   const ts = now();
   if ("status" in next && next.status !== old.status) {
-    next.completed_at = next.status === "done" ? ts : null;
+    const wasClosed = isClosedCategory(requireStatus(projectId, old.status).category) && old.completed_at;
+    const nowClosed = isClosedCategory(requireStatus(projectId, next.status).category);
+    next.completed_at = nowClosed ? (wasClosed ? old.completed_at : ts) : null;
   }
   next.updated_at = ts;
 

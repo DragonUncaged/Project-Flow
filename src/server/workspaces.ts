@@ -1,6 +1,7 @@
 import { getDb, newId, now } from "@/server/db";
 import { badRequest, conflict, forbidden, fromSqliteError, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
+import { seedDefaultStatuses, statusesForWorkspace } from "@/server/statuses";
 import { toProfile, type UserRow } from "@/server/mappers";
 import {
   canAdminister,
@@ -143,6 +144,7 @@ export function loadWorkspaceContext(user: UserRow, slug: string) {
     projects,
     workspaces,
     members: listMembers(workspace.id),
+    statuses: statusesForWorkspace(workspace.id),
     isInstanceAdmin: Boolean(user.is_instance_admin),
   };
 }
@@ -360,6 +362,7 @@ export function createProject(
   } catch (error) {
     fromSqliteError(error, `Key "${key}" is already used in this workspace.`);
   }
+  seedDefaultStatuses(id);
   publish({ workspaceId, topics: [`workspace:${workspaceId}`] });
   return getDb().prepare("select * from projects where id = ?").get(id) as Project;
 }

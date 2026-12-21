@@ -70,6 +70,9 @@ host folder instead of a named volume, make it writable by UID 1000
   progress, assign it to whoever moved it".
 - 🔌 **API, webhooks and MCP** — personal API keys, signed JSON webhooks or
   ntfy push alerts, and a built-in MCP server for AI assistants.
+- 🔁 **Custom workflows** — each project has its own statuses (add, rename,
+  recolour, reorder, delete), grouped into backlog, not started, in progress,
+  completed and canceled; plus a "No priority" option.
 - 🗂️ **Projects & issues** — issues carry status, priority, assignee, labels,
   due date, story points, subtasks, blocking **dependencies**, and time
   tracking. Issue keys (`MA-42`) are numbered atomically in one transaction.

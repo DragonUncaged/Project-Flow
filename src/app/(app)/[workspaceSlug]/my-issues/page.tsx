@@ -22,7 +22,7 @@ export default function MyIssuesPage() {
     const mine = (issues ?? []).filter(
       (i) =>
         (tab === "assigned" ? i.assignee_id === profile.id : i.reporter_id === profile.id) &&
-        (showDone || i.status !== "done"),
+        (showDone || !i.completed_at),
     );
     return projects
       .map((project) => ({ project, issues: mine.filter((i) => i.project_id === project.id) }))

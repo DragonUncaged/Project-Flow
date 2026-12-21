@@ -2,17 +2,15 @@
 
 import { CheckCheck, Inbox } from "lucide-react";
 
-import { useWorkspace } from "@/components/workspace-context";
+import { useStatusLookup, useWorkspace } from "@/components/workspace-context";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useInbox, useMarkRead, type InboxItem } from "@/hooks/use-extras";
-import { statusMeta } from "@/lib/constants";
-import type { IssueStatus } from "@/lib/database.types";
 import { cn, initials, issueKey, timeAgo } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 
-function describe(item: InboxItem) {
+function describe(item: InboxItem, statusName: (key: string) => string) {
   switch (item.kind) {
     case "assigned":
       return "assigned you";
@@ -21,7 +19,7 @@ function describe(item: InboxItem) {
     case "commented":
       return "commented";
     case "status_changed":
-      return `moved it to ${statusMeta((item.data.to ?? "todo") as IssueStatus).label}`;
+      return `moved it to ${statusName(item.data.to ?? "todo")}`;
   }
 }
 
@@ -30,6 +28,7 @@ export default function InboxPage() {
   const { data: items, isLoading } = useInbox(workspace.id, profile.id);
   const markRead = useMarkRead(workspace.id);
   const setSelectedIssueId = useUiStore((s) => s.setSelectedIssueId);
+  const lookup = useStatusLookup();
   const unread = items?.filter((i) => !i.read_at).length ?? 0;
 
   return (
@@ -87,7 +86,7 @@ export default function InboxPage() {
             <div className="min-w-0 flex-1">
               <p className="text-sm">
                 <span className="font-medium">{item.actor?.full_name ?? "Someone"}</span>{" "}
-                {describe(item)}
+                {describe(item, (key) => lookup(key).label)}
                 {item.issue && (
                   <>
                     {" "}on{" "}

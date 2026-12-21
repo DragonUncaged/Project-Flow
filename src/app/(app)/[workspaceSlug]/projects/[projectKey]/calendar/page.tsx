@@ -54,7 +54,7 @@ export default function CalendarPage() {
     return map;
   }, [issues]);
 
-  const undated = (issues ?? []).filter((i) => !i.due_date && i.status !== "done").length;
+  const undated = (issues ?? []).filter((i) => !i.due_date && !i.completed_at).length;
 
   if (!project) return <ProjectNotFound />;
 
@@ -113,7 +113,7 @@ export default function CalendarPage() {
                     onClick={() => setSelectedIssueId(issue.id)}
                     className={cn(
                       "flex w-full items-center gap-1 truncate rounded border bg-background px-1.5 py-0.5 text-left text-xs hover:bg-muted",
-                      issue.status === "done" && "text-muted-foreground line-through",
+                      Boolean(issue.completed_at) && "text-muted-foreground line-through",
                     )}
                     title={issue.title}
                   >

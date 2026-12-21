@@ -27,7 +27,7 @@ import {
   PrioritySelect,
   StatusSelect,
 } from "@/components/issues/field-selects";
-import { useCanWrite, useIsAdmin, useWorkspace } from "@/components/workspace-context";
+import { useCanWrite, useIsAdmin, useIsClosed, useWorkspace } from "@/components/workspace-context";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -241,6 +241,7 @@ function IssueDetailBody({ issue }: { issue: IssueDetail }) {
           {/* Properties */}
           <div className="flex flex-wrap items-center gap-2">
             <StatusSelect
+              projectId={issue.project_id}
               value={issue.status}
               onChange={(status) => patchIssue.mutate({ status })}
             />
@@ -396,6 +397,7 @@ function SubtaskSection({
   issue: IssueDetail;
   canWrite: boolean;
 }) {
+  const isClosed = useIsClosed();
   const { profile } = useWorkspace();
   const { data: subtasks } = useSubtasks(issue.id);
   const createIssue = useCreateIssue(issue.project_id);
@@ -434,7 +436,7 @@ function SubtaskSection({
           {subtasks && subtasks.length > 0 && (
             <span className="text-muted-foreground">
               (
-              {subtasks.filter((s) => s.status === "done").length}/
+              {subtasks.filter((s) => isClosed(s.status)).length}/
               {subtasks.length})
             </span>
           )}
@@ -501,6 +503,7 @@ function DependencySection({
   issue: IssueDetail;
   canWrite: boolean;
 }) {
+  const isClosed = useIsClosed();
   const { profile } = useWorkspace();
   const { data: links } = useIssueLinks(issue.id);
   const { data: projectIssues } = useIssues(issue.project_id);
@@ -538,7 +541,7 @@ function DependencySection({
     setPickerFor(null);
   }
 
-  const openBlockers = blockedBy.filter((l) => l.source?.status !== "done");
+  const openBlockers = blockedBy.filter((l) => l.source && !isClosed(l.source.status));
 
   return (
     <div className="space-y-2">

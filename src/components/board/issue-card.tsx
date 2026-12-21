@@ -20,7 +20,7 @@ export function IssueCard({
   onClick?: () => void;
   dragging?: boolean;
 }) {
-  const overdue = isOverdue(issue.due_date, issue.status);
+  const overdue = isOverdue(issue.due_date, issue.completed_at);
 
   return (
     <div

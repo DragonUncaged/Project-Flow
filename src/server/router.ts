@@ -7,6 +7,7 @@ import * as attachments from "@/server/attachments";
 import * as automations from "@/server/automations";
 import * as issues from "@/server/issues";
 import * as notifications from "@/server/notifications";
+import * as statuses from "@/server/statuses";
 import * as views from "@/server/views";
 import * as webhooks from "@/server/webhooks";
 import type { UserRow } from "@/server/mappers";
@@ -209,6 +210,17 @@ route("POST", "workspaces/:id/inbox/read", ({ user, params, body }) =>
 );
 route("DELETE", "attachments/:id", ({ user, params }) => {
   attachments.deleteAttachment(user.id, params.id);
+  return ok;
+});
+
+// --- Workflow statuses -------------------------------------------------------------
+route("GET", "projects/:id/statuses", ({ user, params }) => statuses.listStatuses(user.id, params.id));
+route("POST", "projects/:id/statuses", ({ user, params, body }) =>
+  statuses.createStatus(user.id, params.id, body),
+);
+route("PATCH", "statuses/:id", ({ user, params, body }) => statuses.updateStatus(user.id, params.id, body));
+route("DELETE", "statuses/:id", ({ user, params, request }) => {
+  statuses.deleteStatus(user.id, params.id, request.nextUrl.searchParams.get("move_to"));
   return ok;
 });
 

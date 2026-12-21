@@ -84,6 +84,7 @@ function ListContent() {
             filters={filters}
             onChange={setFilters}
             availableLabels={availableLabels}
+            projectId={project.id}
           />
         </div>
         {activeView && (
