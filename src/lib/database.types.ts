@@ -2,14 +2,10 @@
  * Shared row types for the API and the UI, mirroring src/server/schema.ts.
  */
 
-export type IssueStatus =
-  | "backlog"
-  | "todo"
-  | "in_progress"
-  | "in_review"
-  | "done";
+/** A status key from the project's own workflow, e.g. "todo" or "qa". */
+export type IssueStatus = string;
 
-export type IssuePriority = "urgent" | "high" | "medium" | "low";
+export type IssuePriority = "urgent" | "high" | "medium" | "low" | "none";
 
 export type WorkspaceRole = "owner" | "admin" | "member" | "viewer";
 

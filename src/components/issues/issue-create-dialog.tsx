@@ -12,7 +12,7 @@ import {
   PrioritySelect,
   StatusSelect,
 } from "@/components/issues/field-selects";
-import { useWorkspace } from "@/components/workspace-context";
+import { useProjectStatuses, useWorkspace } from "@/components/workspace-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -89,7 +89,13 @@ function CreateIssueForm({
   const [projectId, setProjectId] = useState(defaultProjectId);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [status, setStatus] = useState<IssueStatus>("todo");
+  const projectStatuses = useProjectStatuses(projectId);
+  const [chosenStatus, setStatus] = useState<IssueStatus | null>(null);
+  // A choice only counts while it exists in the selected project's workflow.
+  const status =
+    chosenStatus && projectStatuses.some((s) => s.value === chosenStatus)
+      ? chosenStatus
+      : (projectStatuses.find((s) => s.category === "unstarted") ?? projectStatuses[0]).value;
   const [priority, setPriority] = useState<IssuePriority>("medium");
   const [assigneeId, setAssigneeId] = useState<string | null>(null);
   const [labels, setLabels] = useState<string[]>([]);
@@ -190,7 +196,7 @@ function CreateIssueForm({
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        <StatusSelect value={status} onChange={setStatus} />
+        <StatusSelect value={status} onChange={setStatus} projectId={projectId} />
         <PrioritySelect value={priority} onChange={setPriority} />
         <AssigneeSelect value={assigneeId} onChange={setAssigneeId} />
         <DueDatePicker value={dueDate} onChange={setDueDate} />

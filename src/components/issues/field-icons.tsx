@@ -1,9 +1,11 @@
+"use client";
+
 import {
   Circle,
   CircleCheck,
   CircleDashed,
   CircleDot,
-  CircleEllipsis,
+  CircleX,
   Minus,
   SignalHigh,
   SignalLow,
@@ -12,15 +14,16 @@ import {
 } from "lucide-react";
 
 import type { IssuePriority, IssueStatus } from "@/lib/database.types";
-import { priorityMeta, statusMeta } from "@/lib/constants";
+import { useStatusLookup } from "@/components/workspace-context";
+import { priorityMeta, type StatusCategory } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
-const STATUS_ICONS: Record<IssueStatus, typeof Circle> = {
+const CATEGORY_ICONS: Record<StatusCategory, typeof Circle> = {
   backlog: CircleDashed,
-  todo: Circle,
-  in_progress: CircleDot,
-  in_review: CircleEllipsis,
-  done: CircleCheck,
+  unstarted: Circle,
+  started: CircleDot,
+  completed: CircleCheck,
+  canceled: CircleX,
 };
 
 export function StatusIcon({
@@ -30,10 +33,9 @@ export function StatusIcon({
   status: IssueStatus;
   className?: string;
 }) {
-  const Icon = STATUS_ICONS[status] ?? Circle;
-  return (
-    <Icon className={cn("size-4 shrink-0", statusMeta(status).color, className)} />
-  );
+  const meta = useStatusLookup()(status);
+  const Icon = CATEGORY_ICONS[meta.category] ?? Circle;
+  return <Icon className={cn("size-4 shrink-0", className)} style={{ color: meta.hex }} />;
 }
 
 const PRIORITY_ICONS: Record<IssuePriority, typeof Minus> = {
@@ -41,6 +43,7 @@ const PRIORITY_ICONS: Record<IssuePriority, typeof Minus> = {
   high: SignalHigh,
   medium: SignalMedium,
   low: SignalLow,
+  none: Minus,
 };
 
 export function PriorityIcon({

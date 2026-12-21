@@ -2,20 +2,36 @@ import type { IssuePriority, IssueStatus } from "@/lib/database.types";
 
 export const APP_NAME = "ProjectFlow";
 
-export const STATUSES: {
+export type StatusCategory = "backlog" | "unstarted" | "started" | "completed" | "canceled";
+
+export interface StatusInfo {
   value: IssueStatus;
   label: string;
-  /** Tailwind text color for the status icon/dot */
-  color: string;
-  /** Hex used by charts */
+  category: StatusCategory;
+  /** Hex used for icons and charts */
   hex: string;
-}[] = [
-  { value: "backlog", label: "Backlog", color: "text-muted-foreground", hex: "#6B7280" },
-  { value: "todo", label: "Todo", color: "text-slate-500", hex: "#64748B" },
-  { value: "in_progress", label: "In Progress", color: "text-blue-500", hex: "#3B82F6" },
-  { value: "in_review", label: "In Review", color: "text-violet-500", hex: "#8B5CF6" },
-  { value: "done", label: "Done", color: "text-emerald-500", hex: "#10B981" },
+}
+
+/** The workflow every new project starts with; each project can change its own. */
+export const STATUSES: StatusInfo[] = [
+  { value: "backlog", label: "Backlog", category: "backlog", hex: "#6B7280" },
+  { value: "todo", label: "Todo", category: "unstarted", hex: "#64748B" },
+  { value: "in_progress", label: "In Progress", category: "started", hex: "#3B82F6" },
+  { value: "in_review", label: "In Review", category: "started", hex: "#8B5CF6" },
+  { value: "done", label: "Done", category: "completed", hex: "#10B981" },
+  { value: "canceled", label: "Canceled", category: "canceled", hex: "#9CA3AF" },
 ];
+
+export const STATUS_CATEGORIES: { value: StatusCategory; label: string }[] = [
+  { value: "backlog", label: "Backlog" },
+  { value: "unstarted", label: "Not started" },
+  { value: "started", label: "In progress" },
+  { value: "completed", label: "Completed" },
+  { value: "canceled", label: "Canceled" },
+];
+
+export const isClosedCategory = (category: StatusCategory) =>
+  category === "completed" || category === "canceled";
 
 export const PRIORITIES: {
   value: IssuePriority;
@@ -27,10 +43,17 @@ export const PRIORITIES: {
   { value: "high", label: "High", color: "text-orange-500", hex: "#F97316" },
   { value: "medium", label: "Medium", color: "text-amber-500", hex: "#F59E0B" },
   { value: "low", label: "Low", color: "text-slate-400", hex: "#94A3B8" },
+  { value: "none", label: "No priority", color: "text-muted-foreground", hex: "#CBD5E1" },
 ];
 
-export const statusMeta = (value: IssueStatus) =>
-  STATUSES.find((s) => s.value === value) ?? STATUSES[1];
+/** Default-workflow lookup; inside a workspace prefer useStatusLookup(). */
+export const statusMeta = (value: IssueStatus): StatusInfo =>
+  STATUSES.find((s) => s.value === value) ?? {
+    value,
+    label: value.replace(/_/g, " "),
+    category: "unstarted",
+    hex: "#64748B",
+  };
 
 export const priorityMeta = (value: IssuePriority) =>
   PRIORITIES.find((p) => p.value === value) ?? PRIORITIES[2];

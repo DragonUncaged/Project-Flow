@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 
 import { PriorityIcon, StatusIcon } from "@/components/issues/field-icons";
+import { useAllStatuses, useStatusLookup } from "@/components/workspace-context";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -15,7 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { PRIORITIES, STATUSES } from "@/lib/constants";
+import { PRIORITIES } from "@/lib/constants";
 import type { IssueWithRelations } from "@/lib/database.types";
 import { cn, initials, isOverdue, issueKey } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
@@ -34,10 +35,14 @@ interface Sort {
   direction: "asc" | "desc";
 }
 
-const statusRank = new Map(STATUSES.map((s, i) => [s.value, i]));
 const priorityRank = new Map(PRIORITIES.map((p, i) => [p.value, i]));
 
-function compare(a: IssueWithRelations, b: IssueWithRelations, sort: Sort) {
+function compare(
+  a: IssueWithRelations,
+  b: IssueWithRelations,
+  sort: Sort,
+  statusRank: Map<string, number>,
+) {
   const dir = sort.direction === "asc" ? 1 : -1;
   switch (sort.column) {
     case "number":
@@ -120,6 +125,15 @@ export function IssuesTable({
   projectKey: string;
 }) {
   const setSelectedIssueId = useUiStore((s) => s.setSelectedIssueId);
+  const statusLabel = useStatusLookup();
+  const allStatuses = useAllStatuses();
+  const statusRank = useMemo(() => {
+    // Sort by category first (backlog → canceled), then workflow order.
+    const order = ["backlog", "unstarted", "started", "completed", "canceled"];
+    return new Map(
+      allStatuses.map((s, i) => [s.value, order.indexOf(s.category) * 1000 + i]),
+    );
+  }, [allStatuses]);
   const [sort, setSort] = useState<Sort>({
     column: "number",
     direction: "desc",
@@ -128,8 +142,8 @@ export function IssuesTable({
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
 
   const sorted = useMemo(
-    () => [...issues].sort((a, b) => compare(a, b, sort)),
-    [issues, sort],
+    () => [...issues].sort((a, b) => compare(a, b, sort, statusRank)),
+    [issues, sort, statusRank],
   );
 
   // Clamp during render so the highlight survives filtering without an effect.
@@ -257,7 +271,7 @@ export function IssuesTable({
                 <span className="flex items-center gap-1.5 text-sm">
                   <StatusIcon status={issue.status} />
                   <span className="hidden xl:inline">
-                    {STATUSES.find((s) => s.value === issue.status)?.label}
+                    {statusLabel(issue.status).label}
                   </span>
                 </span>
               </TableCell>
@@ -291,7 +305,7 @@ export function IssuesTable({
               <TableCell
                 className={cn(
                   "text-sm",
-                  isOverdue(issue.due_date, issue.status) &&
+                  isOverdue(issue.due_date, issue.completed_at) &&
                     "font-medium text-destructive",
                 )}
               >

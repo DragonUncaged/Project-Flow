@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, KeyRound, Trash2, Webhook, Workflow } from "lucide-react";
 import { toast } from "sonner";
 
-import { useWorkspace } from "@/components/workspace-context";
+import { useProjectStatuses, useWorkspace } from "@/components/workspace-context";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { PRIORITIES, STATUSES } from "@/lib/constants";
+import { PRIORITIES } from "@/lib/constants";
 import { timeAgo } from "@/lib/utils";
 
 async function copy(text: string) {
@@ -226,6 +226,7 @@ export function AutomationsCard() {
   const { projects, members } = useWorkspace();
   const queryClient = useQueryClient();
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+  const statuses = useProjectStatuses(projectId);
   const key = ["rules", projectId];
   const { data: rules } = useQuery({
     enabled: Boolean(projectId),
@@ -237,7 +238,7 @@ export function AutomationsCard() {
   const [action, setAction] = useState<Rule["action"]>("assign_actor");
   const [actionValue, setActionValue] = useState("");
 
-  const statusLabel = (v: string | null) => STATUSES.find((s) => s.value === v)?.label ?? v;
+  const statusLabel = (v: string | null) => statuses.find((s) => s.value === v)?.label ?? v;
   const memberName = (id: string | null) => members.find((m) => m.user_id === id)?.profile?.full_name ?? "someone";
 
   function describe(rule: Rule) {
@@ -322,7 +323,7 @@ export function AutomationsCard() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {STATUSES.map((s) => (
+                {statuses.map((s) => (
                   <SelectItem key={s.value} value={s.value}>
                     {s.label}
                   </SelectItem>
@@ -385,7 +386,7 @@ export function AutomationsCard() {
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
-                {STATUSES.map((s) => (
+                {statuses.map((s) => (
                   <SelectItem key={s.value} value={s.value}>
                     {s.label}
                   </SelectItem>

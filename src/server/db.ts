@@ -27,12 +27,25 @@ export function migrate(db: DB) {
   }
   if (current === MIGRATIONS.length) return;
 
-  db.transaction(() => {
-    for (let i = current; i < MIGRATIONS.length; i++) {
-      db.exec(MIGRATIONS[i]);
-    }
-    db.pragma(`user_version = ${MIGRATIONS.length}`);
-  })();
+  // Foreign keys are switched off while migrating so a table can be rebuilt
+  // (SQLite's documented way to change constraints), then checked before the
+  // transaction commits.
+  const fkWasOn = db.pragma("foreign_keys", { simple: true }) === 1;
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      for (let i = current; i < MIGRATIONS.length; i++) {
+        db.exec(MIGRATIONS[i]);
+      }
+      const broken = db.pragma("foreign_key_check") as unknown[];
+      if (broken.length > 0) {
+        throw new Error(`Migration left ${broken.length} broken references; nothing was changed.`);
+      }
+      db.pragma(`user_version = ${MIGRATIONS.length}`);
+    })();
+  } finally {
+    if (fkWasOn) db.pragma("foreign_keys = ON");
+  }
 }
 
 export function openDatabase(file: string): DB {

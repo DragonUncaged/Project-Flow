@@ -3,7 +3,7 @@
 import { Search, X } from "lucide-react";
 
 import { PriorityIcon, StatusIcon } from "@/components/issues/field-icons";
-import { useWorkspace } from "@/components/workspace-context";
+import { useProjectStatuses, useWorkspace } from "@/components/workspace-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -13,7 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { PRIORITIES, STATUSES } from "@/lib/constants";
+import { PRIORITIES } from "@/lib/constants";
 import type {
   IssuePriority,
   IssueStatus,
@@ -71,12 +71,16 @@ export function IssueFilterBar({
   filters,
   onChange,
   availableLabels,
+  projectId,
 }: {
   filters: IssueFilters;
   onChange: (filters: IssueFilters) => void;
   availableLabels: string[];
+  /** Whose workflow the status filter offers. */
+  projectId?: string | null;
 }) {
   const { members } = useWorkspace();
+  const statuses = useProjectStatuses(projectId);
   const isFiltered =
     filters.search !== "" ||
     filters.status !== "all" ||
@@ -107,7 +111,7 @@ export function IssueFilterBar({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All statuses</SelectItem>
-          {STATUSES.map((status) => (
+          {statuses.map((status) => (
             <SelectItem key={status.value} value={status.value}>
               <StatusIcon status={status.value} />
               {status.label}

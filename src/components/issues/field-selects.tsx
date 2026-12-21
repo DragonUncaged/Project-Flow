@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Check, ChevronsUpDown, Tag, UserCircle2, X } from "lucide-react";
 
 import { PriorityIcon, StatusIcon } from "@/components/issues/field-icons";
-import { useWorkspace } from "@/components/workspace-context";
+import { useProjectStatuses, useWorkspace } from "@/components/workspace-context";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,26 +28,30 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { PRIORITIES, STATUSES, SUGGESTED_LABELS } from "@/lib/constants";
+import { PRIORITIES, SUGGESTED_LABELS } from "@/lib/constants";
 import type { IssuePriority, IssueStatus } from "@/lib/database.types";
 import { cn, initials } from "@/lib/utils";
 
 export function StatusSelect({
   value,
   onChange,
+  projectId,
   className,
 }: {
   value: IssueStatus;
   onChange: (value: IssueStatus) => void;
+  /** Whose workflow to offer. */
+  projectId: string | null | undefined;
   className?: string;
 }) {
+  const statuses = useProjectStatuses(projectId);
   return (
     <Select value={value} onValueChange={(v) => onChange(v as IssueStatus)}>
       <SelectTrigger className={cn("h-8 gap-1.5", className)} size="sm">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {STATUSES.map((status) => (
+        {statuses.map((status) => (
           <SelectItem key={status.value} value={status.value}>
             <StatusIcon status={status.value} />
             {status.label}
