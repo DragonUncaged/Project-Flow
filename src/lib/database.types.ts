@@ -1,6 +1,5 @@
 /**
- * Hand-written Supabase schema types, mirroring supabase/migrations/*.sql.
- * Regenerate with `supabase gen types typescript` once CLI access is set up.
+ * Shared row types for the API and the UI, mirroring src/server/schema.ts.
  */
 
 export type IssueStatus =
@@ -16,7 +15,7 @@ export type WorkspaceRole = "owner" | "admin" | "member" | "viewer";
 
 export type IssueLinkType = "blocks" | "relates_to" | "duplicates";
 
-// Row/Insert/Update triples per table, in supabase-js's expected shape.
+// Row/Insert/Update shapes per table.
 export interface Database {
   public: {
     Tables: {

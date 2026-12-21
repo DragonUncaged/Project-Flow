@@ -18,7 +18,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
 import { slugify } from "@/lib/utils";
 
 const RESERVED_SLUGS = new Set([
@@ -29,11 +29,12 @@ const RESERVED_SLUGS = new Set([
   "onboarding",
   "api",
   "settings",
+  "admin",
+  "invite",
 ]);
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const supabase = createClient();
   const [name, setName] = useState("");
   const [slugInput, setSlugInput] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
@@ -45,14 +46,14 @@ export default function OnboardingPage() {
 
   const { data: invites } = useQuery({
     queryKey: ["my-invites"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("workspace_invites")
-        .select("id, role, workspace:workspaces(id, name, slug)")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () =>
+      api<
+        {
+          id: string;
+          role: string;
+          workspace: { id: string; name: string; slug: string } | null;
+        }[]
+      >("me/invites"),
   });
 
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
@@ -65,17 +66,10 @@ export default function OnboardingPage() {
     }
 
     setCreating(true);
-    const { error } = await supabase.rpc("create_workspace", {
-      p_name: name.trim(),
-      p_slug: cleanSlug,
-    });
-
-    if (error) {
-      toast.error(
-        error.message.includes("duplicate")
-          ? "That workspace URL is already taken."
-          : error.message,
-      );
+    try {
+      await api("workspaces", { body: { name: name.trim(), slug: cleanSlug } });
+    } catch (error) {
+      toast.error((error as Error).message);
       setCreating(false);
       return;
     }
@@ -86,11 +80,10 @@ export default function OnboardingPage() {
 
   async function handleAccept(inviteId: string, workspaceSlug?: string) {
     setAccepting(inviteId);
-    const { error } = await supabase.rpc("accept_workspace_invite", {
-      p_invite_id: inviteId,
-    });
-    if (error) {
-      toast.error(error.message);
+    try {
+      await api(`invites/${inviteId}/accept`, { method: "POST" });
+    } catch (error) {
+      toast.error((error as Error).message);
       setAccepting(null);
       return;
     }
@@ -99,7 +92,7 @@ export default function OnboardingPage() {
   }
 
   async function handleSignOut() {
-    await supabase.auth.signOut();
+    await api("auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
   }
@@ -170,7 +163,7 @@ export default function OnboardingPage() {
               <Label htmlFor="ws-slug">Workspace URL</Label>
               <div className="flex items-center gap-1.5">
                 <span className="text-sm text-muted-foreground">
-                  projectflow.app/
+                  /
                 </span>
                 <Input
                   id="ws-slug"

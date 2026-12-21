@@ -6,10 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
 
 function LoginForm() {
   const router = useRouter();
@@ -23,19 +22,16 @@ function LoginForm() {
     setError(null);
 
     const formData = new FormData(event.currentTarget);
-    const supabase = createClient();
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: String(formData.get("email")),
-      password: String(formData.get("password")),
-    });
-
-    if (signInError) {
-      setError(
-        signInError.message === "Invalid login credentials"
-          ? "Invalid email or password."
-          : signInError.message,
-      );
+    try {
+      await api("auth/login", {
+        body: {
+          email: String(formData.get("email")),
+          password: String(formData.get("password")),
+        },
+      });
+    } catch (signInError) {
+      setError((signInError as Error).message);
       setLoading(false);
       return;
     }
@@ -75,7 +71,7 @@ function LoginForm() {
             <Label htmlFor="password">Password</Label>
             <span
               className="cursor-not-allowed text-xs text-muted-foreground"
-              title="Password reset is coming soon"
+              title="Ask your server admin to reset your password"
             >
               Forgot password?
             </span>
@@ -87,13 +83,6 @@ function LoginForm() {
             autoComplete="current-password"
             required
           />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Checkbox id="remember" defaultChecked />
-          <Label htmlFor="remember" className="font-normal text-muted-foreground">
-            Remember me
-          </Label>
         </div>
 
         {error && (

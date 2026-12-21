@@ -18,6 +18,8 @@ export interface WorkspaceContextValue {
   /** All workspaces the user belongs to (for the switcher). */
   workspaces: Workspace[];
   members: MemberWithProfile[];
+  /** Can manage the whole server (sign-up rules, backups). */
+  isInstanceAdmin: boolean;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);

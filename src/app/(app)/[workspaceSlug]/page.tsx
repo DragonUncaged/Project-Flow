@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspaceIssues } from "@/hooks/use-issues";
 import type { Activity, Profile } from "@/lib/database.types";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
 import { initials, isOverdue, issueKey, timeAgo } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 
@@ -43,19 +43,10 @@ export default function DashboardPage() {
   const { data: issues, isLoading } = useWorkspaceIssues(workspace.id);
   const setSelectedIssueId = useUiStore((s) => s.setSelectedIssueId);
 
-  const supabase = useMemo(() => createClient(), []);
   const { data: activities } = useQuery({
     queryKey: ["activities", workspace.id],
-    queryFn: async (): Promise<ActivityWithActor[]> => {
-      const { data, error } = await supabase
-        .from("activities")
-        .select("*, actor:profiles(*)")
-        .eq("workspace_id", workspace.id)
-        .order("created_at", { ascending: false })
-        .limit(12);
-      if (error) throw error;
-      return data as unknown as ActivityWithActor[];
-    },
+    queryFn: () =>
+      api<ActivityWithActor[]>(`workspaces/${workspace.id}/activities?limit=12`),
   });
 
   const myIssues = useMemo(

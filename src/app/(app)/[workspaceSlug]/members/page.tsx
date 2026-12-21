@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Mail, Trash2, UserPlus } from "lucide-react";
@@ -28,8 +28,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { WorkspaceRole } from "@/lib/database.types";
-import { createClient } from "@/lib/supabase/client";
+import type { WorkspaceInvite, WorkspaceRole } from "@/lib/database.types";
+import { api } from "@/lib/api";
 import { initials, timeAgo } from "@/lib/utils";
 
 const ASSIGNABLE_ROLES: Exclude<WorkspaceRole, "owner">[] = [
@@ -43,7 +43,6 @@ export default function MembersPage() {
   const isAdmin = useIsAdmin();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
 
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Exclude<WorkspaceRole, "owner">>("member");
@@ -52,15 +51,7 @@ export default function MembersPage() {
   const { data: invites } = useQuery({
     enabled: isAdmin,
     queryKey: ["workspace-invites", workspace.id],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("workspace_invites")
-        .select("*")
-        .eq("workspace_id", workspace.id)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () => api<WorkspaceInvite[]>(`workspaces/${workspace.id}/invites`),
   });
 
   async function handleInvite(event: React.FormEvent<HTMLFormElement>) {
@@ -74,19 +65,15 @@ export default function MembersPage() {
     }
 
     setInviting(true);
-    const { error } = await supabase.from("workspace_invites").insert({
-      workspace_id: workspace.id,
-      email: cleanEmail,
-      role,
-      invited_by: profile.id,
-    });
+    let error: Error | null = null;
+    try {
+      await api(`workspaces/${workspace.id}/invites`, { body: { email: cleanEmail, role } });
+    } catch (e) {
+      error = e as Error;
+    }
 
     if (error) {
-      toast.error(
-        error.message.includes("duplicate")
-          ? "An invite for that email already exists."
-          : error.message,
-      );
+      toast.error(error.message);
     } else {
       toast.success(
         `Invited ${cleanEmail} — they'll see the invite when they sign up or log in with that email.`,
@@ -100,12 +87,10 @@ export default function MembersPage() {
   }
 
   async function revokeInvite(id: string) {
-    const { error } = await supabase
-      .from("workspace_invites")
-      .delete()
-      .eq("id", id);
-    if (error) {
-      toast.error(error.message);
+    try {
+      await api(`invites/${id}`, { method: "DELETE" });
+    } catch (error) {
+      toast.error((error as Error).message);
       return;
     }
     queryClient.invalidateQueries({
@@ -114,24 +99,20 @@ export default function MembersPage() {
   }
 
   async function changeRole(memberId: string, newRole: WorkspaceRole) {
-    const { error } = await supabase
-      .from("workspace_members")
-      .update({ role: newRole })
-      .eq("id", memberId);
-    if (error) {
-      toast.error(error.message);
+    try {
+      await api(`members/${memberId}`, { method: "PATCH", body: { role: newRole } });
+    } catch (error) {
+      toast.error((error as Error).message);
       return;
     }
     router.refresh();
   }
 
   async function removeMember(memberId: string) {
-    const { error } = await supabase
-      .from("workspace_members")
-      .delete()
-      .eq("id", memberId);
-    if (error) {
-      toast.error(error.message);
+    try {
+      await api(`members/${memberId}`, { method: "DELETE" });
+    } catch (error) {
+      toast.error((error as Error).message);
       return;
     }
     toast.success("Member removed");

@@ -1,6 +1,11 @@
+import { redirect } from "next/navigation";
 import { CheckCircle2 } from "lucide-react";
 
 import { Logo, LogoMark } from "@/components/logo";
+import { isSetupComplete } from "@/server/auth";
+import { currentUser } from "@/server/session";
+
+export const dynamic = "force-dynamic";
 
 const FEATURES = [
   "Kanban boards with real-time collaboration",
@@ -9,11 +14,14 @@ const FEATURES = [
   "Analytics that actually help you ship",
 ];
 
-export default function AuthLayout({
+export default async function AuthLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  if (!isSetupComplete()) redirect("/setup");
+  if (await currentUser()) redirect("/");
+
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       {/* Brand panel */}

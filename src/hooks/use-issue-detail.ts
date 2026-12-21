@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
 import {
   useMutation,
   useQuery,
@@ -15,7 +14,8 @@ import type {
   IssueWithRelations,
   TimeEntry,
 } from "@/lib/database.types";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
+import { useLiveInvalidate } from "@/hooks/use-live";
 import { issuesKey } from "@/hooks/use-issues";
 
 type IssueUpdate = Database["public"]["Tables"]["issues"]["Update"];
@@ -44,57 +44,26 @@ export interface IssueLinkWithIssues {
 }
 
 export function useIssue(id: string | null) {
-  const supabase = useMemo(() => createClient(), []);
-
   return useQuery({
     enabled: Boolean(id),
     queryKey: issueKey(id ?? ""),
-    queryFn: async (): Promise<IssueDetail> => {
-      const { data, error } = await supabase
-        .from("issues")
-        .select(
-          "*, assignee:profiles!issues_assignee_id_fkey(*), reporter:profiles!issues_reporter_id_fkey(*), project:projects(id, key, name, workspace_id)",
-        )
-        .eq("id", id!)
-        .single();
-      if (error) throw error;
-      return data as unknown as IssueDetail;
-    },
+    queryFn: () => api<IssueDetail>(`issues/${id}`),
   });
 }
 
 /** Keep the open issue in sync with edits made by anyone. */
 export function useIssueRealtime(id: string | null) {
-  const queryClient = useQueryClient();
-
-  useEffect(() => {
-    if (!id) return;
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`issue-${id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "issues", filter: `id=eq.${id}` },
-        () => {
-          queryClient.invalidateQueries({ queryKey: issueKey(id) });
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [id, queryClient]);
+  useLiveInvalidate(id ? `issue:${id}` : null, issueKey(id ?? ""));
+  useLiveInvalidate(id ? `issue:${id}` : null, linksKey(id ?? ""));
+  useLiveInvalidate(id ? `issue:${id}` : null, timeKey(id ?? ""));
+  useLiveInvalidate(id ? `issue:${id}` : null, subtasksKey(id ?? ""));
 }
 
 export function usePatchIssue(id: string, projectId: string | undefined) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async (patch: IssueUpdate) => {
-      const { error } = await supabase.from("issues").update(patch).eq("id", id);
-      if (error) throw error;
+      await api(`issues/${id}`, { method: "PATCH", body: patch });
     },
     onMutate: async (patch) => {
       await queryClient.cancelQueries({ queryKey: issueKey(id) });
@@ -120,65 +89,35 @@ export function usePatchIssue(id: string, projectId: string | undefined) {
 }
 
 export function useSubtasks(id: string | null) {
-  const supabase = useMemo(() => createClient(), []);
-
   return useQuery({
     enabled: Boolean(id),
     queryKey: subtasksKey(id ?? ""),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("issues")
-        .select("id, title, number, status, project_id")
-        .eq("parent_id", id!)
-        .order("created_at", { ascending: true });
-      if (error) throw error;
-      return data as LinkedIssueRef[];
-    },
+    queryFn: () => api<LinkedIssueRef[]>(`issues/${id}/subtasks`),
   });
 }
 
 export function useIssueLinks(id: string | null) {
-  const supabase = useMemo(() => createClient(), []);
-
   return useQuery({
     enabled: Boolean(id),
     queryKey: linksKey(id ?? ""),
-    queryFn: async (): Promise<IssueLinkWithIssues[]> => {
-      const { data, error } = await supabase
-        .from("issue_links")
-        .select(
-          "id, source_issue_id, target_issue_id, link_type, source:issues!issue_links_source_issue_id_fkey(id, title, number, status, project_id), target:issues!issue_links_target_issue_id_fkey(id, title, number, status, project_id)",
-        )
-        .or(`source_issue_id.eq.${id},target_issue_id.eq.${id}`);
-      if (error) throw error;
-      return data as unknown as IssueLinkWithIssues[];
-    },
+    queryFn: () => api<IssueLinkWithIssues[]>(`issues/${id}/links`),
   });
 }
 
 export function useAddIssueLink(id: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async ({
       sourceId,
       targetId,
       type,
-      createdBy,
     }: {
       sourceId: string;
       targetId: string;
       type: IssueLinkType;
-      createdBy: string;
+      createdBy?: string;
     }) => {
-      const { error } = await supabase.from("issue_links").insert({
-        source_issue_id: sourceId,
-        target_issue_id: targetId,
-        link_type: type,
-        created_by: createdBy,
-      });
-      if (error) throw error;
+      await api(`issues/${id}/links`, { body: { sourceId, targetId, type } });
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: linksKey(id) }),
     onError: (error) =>
@@ -192,15 +131,9 @@ export function useAddIssueLink(id: string) {
 
 export function useRemoveIssueLink(id: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async (linkId: string) => {
-      const { error } = await supabase
-        .from("issue_links")
-        .delete()
-        .eq("id", linkId);
-      if (error) throw error;
+      await api(`links/${linkId}`, { method: "DELETE" });
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: linksKey(id) }),
     onError: (error) =>
@@ -209,46 +142,26 @@ export function useRemoveIssueLink(id: string) {
 }
 
 export function useTimeEntries(id: string | null) {
-  const supabase = useMemo(() => createClient(), []);
-
   return useQuery({
     enabled: Boolean(id),
     queryKey: timeKey(id ?? ""),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("time_entries")
-        .select("*, user:profiles(full_name)")
-        .eq("issue_id", id!)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data as unknown as (TimeEntry & {
-        user: { full_name: string } | null;
-      })[];
-    },
+    queryFn: () =>
+      api<(TimeEntry & { user: { full_name: string } | null })[]>(`issues/${id}/time`),
   });
 }
 
 export function useAddTimeEntry(id: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async ({
       minutes,
       note,
-      userId,
     }: {
       minutes: number;
       note: string;
-      userId: string;
+      userId?: string;
     }) => {
-      const { error } = await supabase.from("time_entries").insert({
-        issue_id: id,
-        user_id: userId,
-        minutes,
-        note: note || null,
-      });
-      if (error) throw error;
+      await api(`issues/${id}/time`, { body: { minutes, note } });
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: timeKey(id) }),
     onError: (error) => toast.error(`Could not log time: ${error.message}`),
@@ -257,12 +170,9 @@ export function useAddTimeEntry(id: string) {
 
 export function useDeleteIssueById() {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async ({ id }: { id: string; projectId: string }) => {
-      const { error } = await supabase.from("issues").delete().eq("id", id);
-      if (error) throw error;
+      await api(`issues/${id}`, { method: "DELETE" });
     },
     onSuccess: (_data, { projectId }) => {
       queryClient.invalidateQueries({ queryKey: issuesKey(projectId) });

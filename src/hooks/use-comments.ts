@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
 import {
   useMutation,
   useQuery,
@@ -9,64 +8,27 @@ import {
 import { toast } from "sonner";
 
 import type { CommentWithAuthor } from "@/lib/database.types";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
+import { useLiveInvalidate } from "@/hooks/use-live";
 
 const commentsKey = (issueId: string) => ["comments", issueId] as const;
 
 export function useComments(issueId: string) {
-  const supabase = useMemo(() => createClient(), []);
-
   return useQuery({
     queryKey: commentsKey(issueId),
-    queryFn: async (): Promise<CommentWithAuthor[]> => {
-      const { data, error } = await supabase
-        .from("comments")
-        .select("*, author:profiles(*)")
-        .eq("issue_id", issueId)
-        .order("created_at", { ascending: true });
-      if (error) throw error;
-      return data as unknown as CommentWithAuthor[];
-    },
+    queryFn: () => api<CommentWithAuthor[]>(`issues/${issueId}/comments`),
   });
 }
 
 export function useCommentsRealtime(issueId: string) {
-  const queryClient = useQueryClient();
-
-  useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`comments-${issueId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "comments",
-          filter: `issue_id=eq.${issueId}`,
-        },
-        () => {
-          queryClient.invalidateQueries({ queryKey: commentsKey(issueId) });
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [issueId, queryClient]);
+  useLiveInvalidate(`comments:${issueId}`, commentsKey(issueId));
 }
 
 export function useAddComment(issueId: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
-    mutationFn: async ({ body, authorId }: { body: string; authorId: string }) => {
-      const { error } = await supabase
-        .from("comments")
-        .insert({ issue_id: issueId, author_id: authorId, body });
-      if (error) throw error;
+    mutationFn: async ({ body }: { body: string; authorId?: string }) => {
+      await api(`issues/${issueId}/comments`, { body: { body } });
     },
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: commentsKey(issueId) }),
@@ -76,15 +38,9 @@ export function useAddComment(issueId: string) {
 
 export function useUpdateComment(issueId: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async ({ id, body }: { id: string; body: string }) => {
-      const { error } = await supabase
-        .from("comments")
-        .update({ body, edited: true })
-        .eq("id", id);
-      if (error) throw error;
+      await api(`comments/${id}`, { method: "PATCH", body: { body } });
     },
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: commentsKey(issueId) }),
@@ -95,12 +51,9 @@ export function useUpdateComment(issueId: string) {
 
 export function useDeleteComment(issueId: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("comments").delete().eq("id", id);
-      if (error) throw error;
+      await api(`comments/${id}`, { method: "DELETE" });
     },
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: commentsKey(issueId) }),
