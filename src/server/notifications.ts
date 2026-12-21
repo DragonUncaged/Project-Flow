@@ -1,7 +1,7 @@
 import { getDb, newId, now } from "@/server/db";
 import { publish } from "@/server/events";
 import { toProfile, type UserRow } from "@/server/mappers";
-import { issueWorkspace, requireMember } from "@/server/permissions";
+import { canSeeProject, requireIssueAccess, requireMember, visibleProjectIds } from "@/server/permissions";
 import type { Profile } from "@/lib/database.types";
 
 export type NotificationKind = "assigned" | "mentioned" | "commented" | "status_changed";
@@ -19,7 +19,7 @@ export function unsubscribe(issueId: string, userId: string) {
 }
 
 export function isSubscribed(userId: string, issueId: string) {
-  requireMember(userId, issueWorkspace(issueId).workspaceId);
+  requireIssueAccess(userId, issueId);
   return Boolean(
     getDb()
       .prepare("select 1 from issue_subscribers where issue_id = ? and user_id = ?")
@@ -28,7 +28,7 @@ export function isSubscribed(userId: string, issueId: string) {
 }
 
 export function setSubscribed(userId: string, issueId: string, on: boolean) {
-  requireMember(userId, issueWorkspace(issueId).workspaceId);
+  requireIssueAccess(userId, issueId);
   if (on) subscribe(issueId, userId);
   else unsubscribe(issueId, userId);
   return { subscribed: on };
@@ -76,7 +76,13 @@ export function notify(input: {
   data?: Record<string, unknown>;
 }) {
   const db = getDb();
-  const unique = [...new Set(input.recipients)].filter((id) => id !== input.actorId);
+  const projectId = (
+    db.prepare("select project_id from issues where id = ?").get(input.issueId) as { project_id: string } | undefined
+  )?.project_id;
+  // Never notify someone about an issue in a private project they can't see.
+  const unique = [...new Set(input.recipients)].filter(
+    (id) => id !== input.actorId && projectId !== undefined && canSeeProject(id, projectId),
+  );
   if (unique.length === 0) return;
   const stmt = db.prepare(
     `insert into notifications (id, user_id, workspace_id, issue_id, actor_id, kind, data, created_at)
@@ -136,7 +142,9 @@ export function listInbox(userId: string, workspaceId: string, limit = 50): Inbo
       .all(...actorIds) as UserRow[];
     users.forEach((u) => actors.set(u.id, toProfile(u)));
   }
-  return rows.map((r) => ({
+  // Hide notifications about projects the user can no longer see.
+  const visible = visibleProjectIds(userId, workspaceId);
+  return rows.filter((r) => !r.project_id || visible.has(r.project_id)).map((r) => ({
     id: r.id,
     kind: r.kind,
     data: safeJson(r.data),
@@ -158,12 +166,14 @@ export function listInbox(userId: string, workspaceId: string, limit = 50): Inbo
 
 export function unreadCount(userId: string, workspaceId: string) {
   requireMember(userId, workspaceId);
-  const row = getDb()
+  const visible = visibleProjectIds(userId, workspaceId);
+  const rows = getDb()
     .prepare(
-      "select count(*) as n from notifications where user_id = ? and workspace_id = ? and read_at is null",
+      `select i.project_id from notifications n left join issues i on i.id = n.issue_id
+       where n.user_id = ? and n.workspace_id = ? and n.read_at is null`,
     )
-    .get(userId, workspaceId) as { n: number };
-  return { unread: row.n };
+    .all(userId, workspaceId) as { project_id: string | null }[];
+  return { unread: rows.filter((r) => !r.project_id || visible.has(r.project_id)).length };
 }
 
 export function markRead(userId: string, workspaceId: string, ids: unknown) {

@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { PriorityIcon, StatusIcon } from "@/components/issues/field-icons";
 import { useAllStatuses, useStatusLookup } from "@/components/workspace-context";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import { LabelChip } from "@/components/issues/label-chip";
 import {
   Table,
   TableBody,
@@ -257,13 +257,7 @@ export function IssuesTable({
                 <span className="flex items-center gap-2">
                   <span className="truncate font-medium">{issue.title}</span>
                   {issue.labels.slice(0, 2).map((label) => (
-                    <Badge
-                      key={label}
-                      variant="secondary"
-                      className="hidden px-1.5 py-0 text-[10px] lg:inline-flex"
-                    >
-                      {label}
-                    </Badge>
+                    <LabelChip key={label} name={label} className="hidden px-1.5 py-0 text-[10px] lg:inline-flex" />
                   ))}
                 </span>
               </TableCell>

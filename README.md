@@ -70,6 +70,10 @@ host folder instead of a named volume, make it writable by UID 1000
   progress, assign it to whoever moved it".
 - 🔌 **API, webhooks and MCP** — personal API keys, signed JSON webhooks or
   ntfy push alerts, and a built-in MCP server for AI assistants.
+- 🔒 **Private projects** — keep a project to the people you add (like a
+  Linear team); workspace admins can always see everything.
+- 🏷️ **Labels with colours** — shared across the workspace; renaming or
+  deleting one updates every issue.
 - 🔁 **Custom workflows** — each project has its own statuses (add, rename,
   recolour, reorder, delete), grouped into backlog, not started, in progress,
   completed and canceled; plus a "No priority" option.
