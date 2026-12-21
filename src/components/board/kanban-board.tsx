@@ -18,7 +18,7 @@ import { Plus } from "lucide-react";
 
 import { IssueCard } from "@/components/board/issue-card";
 import { StatusIcon } from "@/components/issues/field-icons";
-import { useCanWrite } from "@/components/workspace-context";
+import { useCanWrite, useProjectStatuses } from "@/components/workspace-context";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -26,7 +26,6 @@ import {
   useIssuesRealtime,
   useUpdateIssue,
 } from "@/hooks/use-issues";
-import { STATUSES } from "@/lib/constants";
 import type {
   IssueStatus,
   IssueWithRelations,
@@ -191,6 +190,7 @@ export function KanbanBoard({
   useIssuesRealtime(projectId);
   const updateIssue = useUpdateIssue(projectId);
   const canWrite = useCanWrite();
+  const statuses = useProjectStatuses(projectId);
   const [activeIssue, setActiveIssue] = useState<IssueWithRelations | null>(
     null,
   );
@@ -202,13 +202,13 @@ export function KanbanBoard({
 
   const byStatus = useMemo(() => {
     const groups = new Map<IssueStatus, IssueWithRelations[]>(
-      STATUSES.map((s) => [s.value, []]),
+      statuses.map((s) => [s.value, []]),
     );
     for (const issue of issues ?? []) {
       groups.get(issue.status)?.push(issue);
     }
     return groups;
-  }, [issues]);
+  }, [issues, statuses]);
 
   function handleDragStart(event: DragStartEvent) {
     setActiveIssue(issues?.find((i) => i.id === event.active.id) ?? null);
@@ -238,7 +238,7 @@ export function KanbanBoard({
   if (isLoading) {
     return (
       <div className="flex gap-4 overflow-x-auto p-4">
-        {STATUSES.map((status) => (
+        {statuses.map((status) => (
           <div key={status.value} className="w-72 shrink-0 space-y-2">
             <Skeleton className="h-6 w-32" />
             <Skeleton className="h-24 w-full" />
@@ -257,7 +257,7 @@ export function KanbanBoard({
       onDragCancel={() => setActiveIssue(null)}
     >
       <div className="flex flex-1 gap-4 overflow-x-auto p-4">
-        {STATUSES.map((status) => (
+        {statuses.map((status) => (
           <BoardColumn
             key={status.value}
             status={status.value}

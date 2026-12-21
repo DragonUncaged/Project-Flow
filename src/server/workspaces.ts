@@ -1,6 +1,7 @@
 import { getDb, newId, now } from "@/server/db";
 import { badRequest, conflict, forbidden, fromSqliteError, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
+import { seedDefaultStatuses, statusesForWorkspace } from "@/server/statuses";
 import { toProfile, type UserRow } from "@/server/mappers";
 import {
   canAdminister,
@@ -143,6 +144,7 @@ export function loadWorkspaceContext(user: UserRow, slug: string) {
     projects,
     workspaces,
     members: listMembers(workspace.id),
+    statuses: statusesForWorkspace(workspace.id),
     isInstanceAdmin: Boolean(user.is_instance_admin),
   };
 }
@@ -275,6 +277,22 @@ export function revokeInvite(user: UserRow, inviteId: string) {
   getDb().prepare("delete from workspace_invites where id = ?").run(inviteId);
 }
 
+/**
+ * What an invite link shows before sign-up. The invite id is a random UUID,
+ * so the link itself is the secret; it reveals only the workspace name and
+ * the invited email.
+ */
+export function invitePreview(inviteId: string) {
+  const row = getDb()
+    .prepare(
+      `select i.email, i.role, w.name from workspace_invites i
+       join workspaces w on w.id = i.workspace_id where i.id = ?`,
+    )
+    .get(inviteId) as { email: string; role: WorkspaceRole; name: string } | undefined;
+  if (!row) throw notFound("This invite link is no longer valid.");
+  return { email: row.email, role: row.role, workspace: { name: row.name } };
+}
+
 /** Invites addressed to the signed-in user's email. */
 export function myInvites(user: UserRow) {
   const rows = getDb()
@@ -344,6 +362,7 @@ export function createProject(
   } catch (error) {
     fromSqliteError(error, `Key "${key}" is already used in this workspace.`);
   }
+  seedDefaultStatuses(id);
   publish({ workspaceId, topics: [`workspace:${workspaceId}`] });
   return getDb().prepare("select * from projects where id = ?").get(id) as Project;
 }

@@ -1,6 +1,10 @@
+import { applyRules } from "@/server/automations";
 import { getDb, newId, now } from "@/server/db";
 import { badRequest, forbidden, fromSqliteError, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
+import { findMentions, notify, subscribe, subscribersOf } from "@/server/notifications";
+import { defaultStatusKey, isClosedCategory, requireStatus } from "@/server/statuses";
+import { emitWebhook } from "@/server/webhooks";
 import {
   toActivity,
   toComment,
@@ -27,8 +31,7 @@ import type {
   TimeEntry,
 } from "@/lib/database.types";
 
-const STATUSES: IssueStatus[] = ["backlog", "todo", "in_progress", "in_review", "done"];
-const PRIORITIES: IssuePriority[] = ["urgent", "high", "medium", "low"];
+const PRIORITIES: IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
 const LINK_TYPES: IssueLinkType[] = ["blocks", "relates_to", "duplicates"];
 
 // ---------------------------------------------------------------------------
@@ -83,6 +86,23 @@ function logActivity(entry: {
       JSON.stringify(entry.details),
       now(),
     );
+}
+
+function projectKey(projectId: string) {
+  const row = getDb().prepare("select key from projects where id = ?").get(projectId) as
+    | { key: string }
+    | undefined;
+  return row?.key ?? "ISSUE";
+}
+
+/** Issue fields sent to webhooks (no email addresses). */
+function publicIssue(issue: IssueWithRelations) {
+  const { assignee, reporter, ...rest } = issue;
+  return {
+    ...rest,
+    assignee: assignee ? { id: assignee.id, name: assignee.full_name } : null,
+    reporter: reporter ? { id: reporter.id, name: reporter.full_name } : null,
+  };
 }
 
 function issueTopics(projectId: string, issueId: string, workspaceId: string) {
@@ -207,27 +227,57 @@ export function listSubtasks(userId: string, issueId: string) {
     .all(issueId);
 }
 
+/**
+ * Full-text search over titles and descriptions (SQLite FTS5, prefix match),
+ * plus direct lookup of an issue key such as `MA-12`.
+ */
 export function searchIssues(userId: string, workspaceId: string, query: string) {
   requireMember(userId, workspaceId);
-  const q = query.trim();
+  const q = query.trim().slice(0, 200);
   if (q.length < 2) return [];
-  const escaped = q.replace(/[\\%_]/g, (c) => `\\${c}`);
-  const rows = getDb()
-    .prepare(
-      `select i.id, i.title, i.number, i.status, p.key, p.workspace_id
-       from issues i join projects p on p.id = i.project_id
-       where p.workspace_id = ? and i.title like ? escape '\\'
-       order by i.updated_at desc limit 8`,
-    )
-    .all(workspaceId, `%${escaped}%`) as {
+  const db = getDb();
+  type Hit = {
     id: string;
     title: string;
     number: number;
     status: IssueStatus;
     key: string;
     workspace_id: string;
-  }[];
-  return rows.map((r) => ({
+  };
+  const hits: Hit[] = [];
+
+  const keyMatch = q.match(/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/);
+  if (keyMatch) {
+    const row = db
+      .prepare(
+        `select i.id, i.title, i.number, i.status, p.key, p.workspace_id
+         from issues i join projects p on p.id = i.project_id
+         where p.workspace_id = ? and p.key = ? and i.number = ?`,
+      )
+      .get(workspaceId, keyMatch[1].toUpperCase(), Number(keyMatch[2])) as Hit | undefined;
+    if (row) hits.push(row);
+  }
+
+  const terms = q
+    .split(/\s+/)
+    .map((t) => t.replace(/"/g, ""))
+    .filter(Boolean)
+    .map((t) => `"${t}"*`);
+  if (terms.length > 0) {
+    const rows = db
+      .prepare(
+        `select i.id, i.title, i.number, i.status, p.key, p.workspace_id
+         from issues_fts f
+         join issues i on i.rowid = f.rowid
+         join projects p on p.id = i.project_id
+         where issues_fts match ? and p.workspace_id = ?
+         order by bm25(issues_fts, 5.0, 1.0) limit 8`,
+      )
+      .all(terms.join(" "), workspaceId) as Hit[];
+    for (const row of rows) if (!hits.some((h) => h.id === row.id)) hits.push(row);
+  }
+
+  return hits.slice(0, 8).map((r) => ({
     id: r.id,
     title: r.title,
     number: r.number,
@@ -248,23 +298,39 @@ export function createIssue(
   requireWriter(userId, workspaceId);
   const db = getDb();
 
-  const status = (input.status ?? "todo") as IssueStatus;
+  const status = requireStatus(projectId, input.status ?? defaultStatusKey(projectId)).key as IssueStatus;
   const priority = (input.priority ?? "medium") as IssuePriority;
-  if (!STATUSES.includes(status)) throw badRequest("Unknown status.");
   if (!PRIORITIES.includes(priority)) throw badRequest("Unknown priority.");
 
+  const labels = cleanLabels(input.labels ?? []);
   const values = {
     title: cleanTitle(input.title),
     description: cleanDescription(input.description ?? ""),
     status,
     priority,
     assignee_id: checkAssignee(workspaceId, input.assignee_id),
-    labels: JSON.stringify(cleanLabels(input.labels ?? [])),
+    labels: JSON.stringify(labels),
     due_date: cleanDate(input.due_date),
     story_points: cleanPoints(input.story_points),
     parent_id: checkParent(projectId, input.parent_id),
     sort_order: Number.isFinite(Number(input.sort_order)) ? Number(input.sort_order) : 0,
   };
+
+  // Project automation rules ("when an issue is created, ...").
+  const ruled = applyRules({
+    projectId,
+    workspaceId,
+    trigger: "issue_created",
+    status: values.status,
+    labels,
+    actorId: userId,
+  });
+  if (ruled.assignee_id && !input.assignee_id) values.assignee_id = ruled.assignee_id;
+  if (ruled.priority && input.priority === undefined) values.priority = ruled.priority as IssuePriority;
+  if (ruled.labels) values.labels = JSON.stringify(ruled.labels);
+  if (ruled.status && input.status === undefined) {
+    values.status = requireStatus(projectId, ruled.status).key as IssueStatus;
+  }
 
   const id = newId();
   const ts = now();
@@ -286,7 +352,7 @@ export function createIssue(
       project_id: projectId,
       number,
       reporter_id: userId,
-      completed_at: status === "done" ? ts : null,
+      completed_at: isClosedCategory(requireStatus(projectId, values.status).category) ? ts : null,
       ts,
     });
     logActivity({
@@ -302,7 +368,23 @@ export function createIssue(
   const topics = issueTopics(projectId, id, workspaceId);
   if (values.parent_id) topics.push(`issue:${values.parent_id}`);
   publish({ workspaceId, topics });
-  return withRelations([getIssueRow(id)])[0];
+
+  const created = withRelations([getIssueRow(id)])[0];
+  const mentioned = findMentions(workspaceId, values.description);
+  for (const member of [userId, values.assignee_id, ...mentioned]) {
+    if (member) subscribe(id, member);
+  }
+  if (values.assignee_id) {
+    notify({ workspaceId, issueId: id, actorId: userId, kind: "assigned", recipients: [values.assignee_id] });
+  }
+  notify({ workspaceId, issueId: id, actorId: userId, kind: "mentioned", recipients: mentioned.filter((m) => m !== values.assignee_id) });
+  emitWebhook({
+    workspaceId,
+    type: "issue.created",
+    summary: `${projectKey(projectId)}-${created.number} created: ${created.title}`,
+    data: { issue: publicIssue(created), project_id: projectId },
+  });
+  return created;
 }
 
 /** Only these columns can be changed (same list the old column grants allowed). */
@@ -337,8 +419,7 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
         next.description = cleanDescription(value);
         break;
       case "status":
-        if (!STATUSES.includes(value as IssueStatus)) throw badRequest("Unknown status.");
-        next.status = value;
+        next.status = requireStatus(projectId, value).key;
         break;
       case "priority":
         if (!PRIORITIES.includes(value as IssuePriority)) throw badRequest("Unknown priority.");
@@ -369,9 +450,25 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
   }
   if (Object.keys(next).length === 0) return withRelations([old])[0];
 
+  if ("status" in next && next.status !== old.status) {
+    const ruled = applyRules({
+      projectId,
+      workspaceId,
+      trigger: "status_changed",
+      status: String(next.status),
+      labels: JSON.parse((next.labels as string | undefined) ?? old.labels) as string[],
+      actorId: userId,
+    });
+    if (ruled.assignee_id && !("assignee_id" in patch)) next.assignee_id = ruled.assignee_id;
+    if (ruled.priority && !("priority" in patch)) next.priority = ruled.priority;
+    if (ruled.labels) next.labels = JSON.stringify(ruled.labels);
+  }
+
   const ts = now();
   if ("status" in next && next.status !== old.status) {
-    next.completed_at = next.status === "done" ? ts : null;
+    const wasClosed = isClosedCategory(requireStatus(projectId, old.status).category) && old.completed_at;
+    const nowClosed = isClosedCategory(requireStatus(projectId, next.status).category);
+    next.completed_at = nowClosed ? (wasClosed ? old.completed_at : ts) : null;
   }
   next.updated_at = ts;
 
@@ -400,7 +497,37 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
   })();
 
   publish({ workspaceId, topics: issueTopics(projectId, issueId, workspaceId) });
-  return withRelations([getIssueRow(issueId)])[0];
+  const updated = withRelations([getIssueRow(issueId)])[0];
+
+  if ("assignee_id" in next && next.assignee_id && next.assignee_id !== old.assignee_id) {
+    subscribe(issueId, String(next.assignee_id));
+    notify({ workspaceId, issueId, actorId: userId, kind: "assigned", recipients: [String(next.assignee_id)] });
+  }
+  if ("status" in next && next.status !== old.status) {
+    notify({
+      workspaceId,
+      issueId,
+      actorId: userId,
+      kind: "status_changed",
+      recipients: subscribersOf(issueId),
+      data: { from: old.status, to: next.status },
+    });
+  }
+  if ("description" in next && next.description !== old.description) {
+    const before = new Set(findMentions(workspaceId, old.description));
+    const added = findMentions(workspaceId, String(next.description)).filter((m) => !before.has(m));
+    added.forEach((m) => subscribe(issueId, m));
+    notify({ workspaceId, issueId, actorId: userId, kind: "mentioned", recipients: added });
+  }
+  if (Object.keys(changes).length > 0) {
+    emitWebhook({
+      workspaceId,
+      type: "issue.updated",
+      summary: `${projectKey(projectId)}-${updated.number} updated: ${Object.keys(changes).join(", ")}`,
+      data: { issue: publicIssue(updated), changes },
+    });
+  }
+  return updated;
 }
 
 export function deleteIssue(userId: string, issueId: string) {
@@ -414,6 +541,12 @@ export function deleteIssue(userId: string, issueId: string) {
   const topics = issueTopics(projectId, issueId, workspaceId);
   if (issue.parent_id) topics.push(`issue:${issue.parent_id}`);
   publish({ workspaceId, topics });
+  emitWebhook({
+    workspaceId,
+    type: "issue.deleted",
+    summary: `${projectKey(projectId)}-${issue.number} deleted: ${issue.title}`,
+    data: { issue_id: issueId, project_id: projectId, number: issue.number },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -445,15 +578,32 @@ export function listComments(userId: string, issueId: string): CommentWithAuthor
 }
 
 export function addComment(userId: string, issueId: string, bodyInput: unknown) {
-  const { workspaceId } = issueWorkspace(issueId);
+  const { workspaceId, projectId } = issueWorkspace(issueId);
   requireWriter(userId, workspaceId);
   const ts = now();
+  const body = cleanBody(bodyInput);
+  const id = newId();
   getDb()
     .prepare(
       "insert into comments (id, issue_id, author_id, body, created_at, updated_at) values (?, ?, ?, ?, ?, ?)",
     )
-    .run(newId(), issueId, userId, cleanBody(bodyInput), ts, ts);
+    .run(id, issueId, userId, body, ts, ts);
   publish({ workspaceId, topics: [`comments:${issueId}`] });
+
+  const mentioned = findMentions(workspaceId, body);
+  const others = subscribersOf(issueId).filter((m) => !mentioned.includes(m));
+  subscribe(issueId, userId);
+  mentioned.forEach((m) => subscribe(issueId, m));
+  const preview = body.length > 140 ? `${body.slice(0, 140)}…` : body;
+  notify({ workspaceId, issueId, actorId: userId, kind: "mentioned", recipients: mentioned, data: { preview } });
+  notify({ workspaceId, issueId, actorId: userId, kind: "commented", recipients: others, data: { preview } });
+  const issue = getIssueRow(issueId);
+  emitWebhook({
+    workspaceId,
+    type: "comment.created",
+    summary: `New comment on ${projectKey(projectId)}-${issue.number}: ${preview}`,
+    data: { comment_id: id, issue_id: issueId, author_id: userId, body },
+  });
 }
 
 function getComment(commentId: string) {

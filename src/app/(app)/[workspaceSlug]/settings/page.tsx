@@ -6,6 +6,8 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ServerAdminCard } from "@/components/server-admin-card";
+import { WorkflowCard } from "@/components/workflow-card";
+import { ApiKeysCard, AutomationsCard, WebhooksCard } from "@/components/settings-integrations";
 import { useWorkspace } from "@/components/workspace-context";
 import {
   AlertDialog,
@@ -124,6 +126,10 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
+      {isAdmin && <WorkflowCard />}
+      <ApiKeysCard />
+      {isAdmin && <WebhooksCard />}
+      {isAdmin && <AutomationsCard />}
       {isInstanceAdmin && <ServerAdminCard />}
 
       <Card className="border-destructive/40">

@@ -4,6 +4,8 @@ import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
   Ban,
+  Bell,
+  BellOff,
   Check,
   CornerDownRight,
   Link2,
@@ -14,7 +16,9 @@ import {
   X,
 } from "lucide-react";
 
+import { AttachmentSection } from "@/components/issues/attachment-section";
 import { CommentSection } from "@/components/issues/comment-section";
+import { useSubscription } from "@/hooks/use-extras";
 import { StatusIcon } from "@/components/issues/field-icons";
 import { DueDatePicker } from "@/components/issues/due-date-picker";
 import {
@@ -23,7 +27,7 @@ import {
   PrioritySelect,
   StatusSelect,
 } from "@/components/issues/field-selects";
-import { useCanWrite, useWorkspace } from "@/components/workspace-context";
+import { useCanWrite, useIsAdmin, useIsClosed, useWorkspace } from "@/components/workspace-context";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -111,8 +115,10 @@ function IssueDetailContent({ issueId }: { issueId: string }) {
 
 function IssueDetailBody({ issue }: { issue: IssueDetail }) {
   const canWrite = useCanWrite();
+  const isAdmin = useIsAdmin();
   const { profile } = useWorkspace();
   const setSelectedIssueId = useUiStore((s) => s.setSelectedIssueId);
+  const subscription = useSubscription(issue.id);
 
   const patchIssue = usePatchIssue(issue.id, issue.project_id);
   const deleteIssue = useDeleteIssueById();
@@ -151,6 +157,22 @@ function IssueDetailBody({ issue }: { issue: IssueDetail }) {
       <div className="flex items-center gap-2 border-b px-6 py-3">
         <span className="font-mono text-sm text-muted-foreground">{key}</span>
         <div className="ml-auto flex items-center gap-2">
+          {subscription.loaded && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-muted-foreground"
+              aria-label={subscription.subscribed ? "Unsubscribe" : "Subscribe"}
+              title={
+                subscription.subscribed
+                  ? "You get updates on this issue. Click to stop."
+                  : "Get updates on this issue"
+              }
+              onClick={() => subscription.toggle.mutate(!subscription.subscribed)}
+            >
+              {subscription.subscribed ? <Bell className="size-4" /> : <BellOff className="size-4" />}
+            </Button>
+          )}
           {canWrite && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
@@ -219,6 +241,7 @@ function IssueDetailBody({ issue }: { issue: IssueDetail }) {
           {/* Properties */}
           <div className="flex flex-wrap items-center gap-2">
             <StatusSelect
+              projectId={issue.project_id}
               value={issue.status}
               onChange={(status) => patchIssue.mutate({ status })}
             />
@@ -313,6 +336,12 @@ function IssueDetailBody({ issue }: { issue: IssueDetail }) {
           <SubtaskSection issue={issue} canWrite={canWrite} />
           <DependencySection issue={issue} canWrite={canWrite} />
           <TimeSection issue={issue} canWrite={canWrite} userId={profile.id} />
+          <AttachmentSection
+            issueId={issue.id}
+            canWrite={canWrite}
+            userId={profile.id}
+            isAdmin={isAdmin}
+          />
 
           <Separator />
 
@@ -368,6 +397,7 @@ function SubtaskSection({
   issue: IssueDetail;
   canWrite: boolean;
 }) {
+  const isClosed = useIsClosed();
   const { profile } = useWorkspace();
   const { data: subtasks } = useSubtasks(issue.id);
   const createIssue = useCreateIssue(issue.project_id);
@@ -406,7 +436,7 @@ function SubtaskSection({
           {subtasks && subtasks.length > 0 && (
             <span className="text-muted-foreground">
               (
-              {subtasks.filter((s) => s.status === "done").length}/
+              {subtasks.filter((s) => isClosed(s.status)).length}/
               {subtasks.length})
             </span>
           )}
@@ -473,6 +503,7 @@ function DependencySection({
   issue: IssueDetail;
   canWrite: boolean;
 }) {
+  const isClosed = useIsClosed();
   const { profile } = useWorkspace();
   const { data: links } = useIssueLinks(issue.id);
   const { data: projectIssues } = useIssues(issue.project_id);
@@ -510,7 +541,7 @@ function DependencySection({
     setPickerFor(null);
   }
 
-  const openBlockers = blockedBy.filter((l) => l.source?.status !== "done");
+  const openBlockers = blockedBy.filter((l) => l.source && !isClosed(l.source.status));
 
   return (
     <div className="space-y-2">

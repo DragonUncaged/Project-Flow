@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import Database from "better-sqlite3";
 
+import { completeSetup, isSetupComplete } from "@/server/auth";
 import { createBackup, scheduleBackups } from "@/server/backup";
 import { databasePath, getDb, openDatabase, setDb } from "@/server/db";
 import { MIGRATIONS } from "@/server/schema";
@@ -29,6 +30,31 @@ export async function startServer() {
 
   setDb(openDatabase(file));
   getDb();
+  bootstrapAdminFromEnv();
   scheduleBackups();
   console.log(`[projectflow] database ready at ${file}`);
+}
+
+/**
+ * Headless first run: with ADMIN_EMAIL and ADMIN_PASSWORD set, an empty
+ * database gets its admin (and optionally WORKSPACE_NAME) on start, so the
+ * /setup page is never needed. Ignored once any user exists.
+ */
+function bootstrapAdminFromEnv() {
+  const email = process.env.ADMIN_EMAIL;
+  const password = process.env.ADMIN_PASSWORD;
+  if (!email || !password || isSetupComplete()) return;
+  try {
+    const result = completeSetup({
+      email,
+      password,
+      name: process.env.ADMIN_NAME ?? "",
+      workspaceName: process.env.WORKSPACE_NAME ?? "",
+    });
+    console.log(
+      `[projectflow] created admin ${result.user.email}${result.workspaceSlug ? ` and workspace /${result.workspaceSlug}` : ""} from environment`,
+    );
+  } catch (error) {
+    console.error("[projectflow] could not create the admin from ADMIN_EMAIL/ADMIN_PASSWORD:", (error as Error).message);
+  }
 }

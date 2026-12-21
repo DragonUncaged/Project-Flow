@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -11,9 +11,31 @@ import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
 
 export default function RegisterPage() {
+  return (
+    <Suspense>
+      <RegisterForm />
+    </Suspense>
+  );
+}
+
+function RegisterForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const inviteId = searchParams.get("invite");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invite, setInvite] = useState<{ email: string; workspace: { name: string } } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!inviteId) return;
+    api<{ email: string; workspace: { name: string } }>(
+      `invites/${encodeURIComponent(inviteId)}/preview`,
+    )
+      .then(setInvite)
+      .catch((e: Error) => setError(e.message));
+  }, [inviteId]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,6 +65,12 @@ export default function RegisterPage() {
       return;
     }
 
+    if (inviteId && invite) {
+      // Joining is part of signing up through an invite link.
+      await api(`invites/${encodeURIComponent(inviteId)}/accept`, { method: "POST" }).catch(
+        () => undefined,
+      );
+    }
     router.push("/");
     router.refresh();
   }
@@ -54,7 +82,9 @@ export default function RegisterPage() {
           Create your account
         </h2>
         <p className="text-sm text-muted-foreground">
-          Start managing projects in minutes
+          {invite
+            ? `You've been invited to ${invite.workspace.name}.`
+            : "Start managing projects in minutes"}
         </p>
       </div>
 
@@ -78,6 +108,9 @@ export default function RegisterPage() {
             type="email"
             placeholder="you@company.com"
             autoComplete="email"
+            defaultValue={invite?.email}
+            key={invite?.email ?? "blank"}
+            readOnly={Boolean(invite)}
             required
           />
         </div>

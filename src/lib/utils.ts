@@ -30,8 +30,9 @@ export function timeAgo(date: string | Date) {
   return formatDistanceToNowStrict(new Date(date), { addSuffix: true });
 }
 
-export function isOverdue(dueDate: string | null, status: string) {
-  if (!dueDate || status === "done") return false;
+/** Past its due date and still open (closed issues have completed_at). */
+export function isOverdue(dueDate: string | null, completedAt: string | null) {
+  if (!dueDate || completedAt) return false;
   return isBefore(new Date(dueDate), startOfToday());
 }
 

@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 
 import { useChartTheme } from "@/components/analytics/chart-theme";
-import { useWorkspace } from "@/components/workspace-context";
+import { useStatusLookup, useWorkspace } from "@/components/workspace-context";
 import {
   Card,
   CardContent,
@@ -42,7 +42,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspaceIssues } from "@/hooks/use-issues";
-import { PRIORITIES, STATUSES } from "@/lib/constants";
+import { PRIORITIES, STATUS_CATEGORIES } from "@/lib/constants";
 import { isOverdue } from "@/lib/utils";
 
 const TREND_DAYS = 30;
@@ -75,6 +75,7 @@ function ChartTooltip({
 
 export default function AnalyticsPage() {
   const { workspace, projects } = useWorkspace();
+  const lookup = useStatusLookup();
   const { data: allIssues, isLoading } = useWorkspaceIssues(workspace.id);
   const chart = useChartTheme();
   const [projectFilter, setProjectFilter] = useState<string>("all");
@@ -90,12 +91,10 @@ export default function AnalyticsPage() {
 
   const stats = useMemo(() => {
     const total = issues.length;
-    const done = issues.filter((i) => i.status === "done").length;
-    const inProgress = issues.filter(
-      (i) => i.status === "in_progress" || i.status === "in_review",
-    ).length;
+    const done = issues.filter((i) => Boolean(i.completed_at)).length;
+    const inProgress = issues.filter((i) => lookup(i.status).category === "started").length;
     const overdue = issues.filter((i) =>
-      isOverdue(i.due_date, i.status),
+      isOverdue(i.due_date, i.completed_at),
     ).length;
     return {
       total,
@@ -104,16 +103,17 @@ export default function AnalyticsPage() {
       overdue,
       completion: total > 0 ? Math.round((done / total) * 100) : 0,
     };
-  }, [issues]);
+  }, [issues, lookup]);
 
+  // Grouped by status category, so every project's workflow fits one chart.
   const byStatus = useMemo(
     () =>
-      STATUSES.map((status, index) => ({
-        name: status.label,
-        value: issues.filter((i) => i.status === status.value).length,
+      STATUS_CATEGORIES.map((category, index) => ({
+        name: category.label,
+        value: issues.filter((i) => lookup(i.status).category === category.value).length,
         fill: chart.status[index],
       })).filter((d) => d.value > 0),
-    [issues, chart],
+    [issues, chart, lookup],
   );
 
   const byPriority = useMemo(
@@ -129,7 +129,7 @@ export default function AnalyticsPage() {
   const byAssignee = useMemo(() => {
     const counts = new Map<string, number>();
     for (const issue of issues) {
-      if (issue.status === "done") continue;
+      if (Boolean(issue.completed_at)) continue;
       const name = issue.assignee?.full_name ?? "Unassigned";
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }

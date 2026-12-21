@@ -52,7 +52,7 @@ export default function DashboardPage() {
   const myIssues = useMemo(
     () =>
       (issues ?? [])
-        .filter((i) => i.assignee_id === profile.id && i.status !== "done")
+        .filter((i) => i.assignee_id === profile.id && !i.completed_at)
         .slice(0, 8),
     [issues, profile.id],
   );
@@ -63,9 +63,9 @@ export default function DashboardPage() {
   const stats = useMemo(() => {
     const all = issues ?? [];
     return {
-      open: all.filter((i) => i.status !== "done").length,
+      open: all.filter((i) => !i.completed_at).length,
       inProgress: all.filter((i) => i.status === "in_progress").length,
-      overdue: all.filter((i) => isOverdue(i.due_date, i.status)).length,
+      overdue: all.filter((i) => isOverdue(i.due_date, i.completed_at)).length,
       doneThisWeek: all.filter(
         (i) => i.completed_at && i.completed_at >= weekAgoIso,
       ).length,
@@ -144,7 +144,7 @@ export default function DashboardPage() {
                   {issue.title}
                 </span>
                 <PriorityIcon priority={issue.priority} />
-                {isOverdue(issue.due_date, issue.status) && (
+                {isOverdue(issue.due_date, issue.completed_at) && (
                   <span className="text-xs font-medium text-destructive">
                     overdue
                   </span>
