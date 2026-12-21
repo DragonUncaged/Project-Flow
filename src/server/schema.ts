@@ -147,4 +147,98 @@ export const MIGRATIONS: string[] = [
   );
   create index idx_activities_workspace on activities (workspace_id, created_at desc);
   `,
+  /* 2: API keys, webhooks, notifications, attachments, views, automations, search */ `
+  create table api_keys (
+    id text primary key,
+    user_id text not null references users (id) on delete cascade,
+    name text not null,
+    token_hash text not null unique,
+    prefix text not null,
+    created_at text not null,
+    last_used_at text
+  );
+  create index idx_api_keys_user on api_keys (user_id);
+
+  create table webhooks (
+    id text primary key,
+    workspace_id text not null references workspaces (id) on delete cascade,
+    url text not null,
+    kind text not null default 'json' check (kind in ('json', 'ntfy')),
+    secret text not null,
+    active integer not null default 1,
+    created_by text not null references users (id),
+    created_at text not null,
+    last_status text
+  );
+  create index idx_webhooks_workspace on webhooks (workspace_id);
+
+  create table issue_subscribers (
+    issue_id text not null references issues (id) on delete cascade,
+    user_id text not null references users (id) on delete cascade,
+    primary key (issue_id, user_id)
+  );
+
+  create table notifications (
+    id text primary key,
+    user_id text not null references users (id) on delete cascade,
+    workspace_id text not null references workspaces (id) on delete cascade,
+    issue_id text references issues (id) on delete cascade,
+    actor_id text references users (id) on delete set null,
+    kind text not null,
+    data text not null default '{}',
+    read_at text,
+    created_at text not null
+  );
+  create index idx_notifications_user on notifications (user_id, created_at desc);
+
+  create table attachments (
+    id text primary key,
+    issue_id text not null references issues (id) on delete cascade,
+    uploader_id text not null references users (id),
+    filename text not null,
+    mime text not null,
+    size integer not null,
+    created_at text not null
+  );
+  create index idx_attachments_issue on attachments (issue_id);
+
+  create table saved_views (
+    id text primary key,
+    workspace_id text not null references workspaces (id) on delete cascade,
+    user_id text not null references users (id) on delete cascade,
+    name text not null check (length(name) between 1 and 60),
+    filters text not null default '{}',
+    shared integer not null default 0,
+    created_at text not null
+  );
+  create index idx_saved_views_workspace on saved_views (workspace_id);
+
+  create table automation_rules (
+    id text primary key,
+    project_id text not null references projects (id) on delete cascade,
+    trigger text not null check (trigger in ('issue_created', 'status_changed')),
+    trigger_value text,
+    action text not null check (action in ('assign_actor', 'assign_user', 'set_priority', 'add_label', 'set_status')),
+    action_value text,
+    enabled integer not null default 1,
+    created_by text not null references users (id),
+    created_at text not null
+  );
+  create index idx_automation_rules_project on automation_rules (project_id);
+
+  create virtual table issues_fts using fts5 (
+    title, description, content = 'issues', content_rowid = 'rowid', tokenize = 'unicode61 remove_diacritics 2'
+  );
+  insert into issues_fts (rowid, title, description) select rowid, title, description from issues;
+  create trigger issues_fts_insert after insert on issues begin
+    insert into issues_fts (rowid, title, description) values (new.rowid, new.title, new.description);
+  end;
+  create trigger issues_fts_delete after delete on issues begin
+    insert into issues_fts (issues_fts, rowid, title, description) values ('delete', old.rowid, old.title, old.description);
+  end;
+  create trigger issues_fts_update after update of title, description on issues begin
+    insert into issues_fts (issues_fts, rowid, title, description) values ('delete', old.rowid, old.title, old.description);
+    insert into issues_fts (rowid, title, description) values (new.rowid, new.title, new.description);
+  end;
+  `,
 ];
