@@ -1,8 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import * as apiKeys from "@/server/apikeys";
 import * as auth from "@/server/auth";
 import { HttpError, badRequest, unauthorized } from "@/server/errors";
+import * as attachments from "@/server/attachments";
+import * as automations from "@/server/automations";
 import * as issues from "@/server/issues";
+import * as notifications from "@/server/notifications";
+import * as views from "@/server/views";
+import * as webhooks from "@/server/webhooks";
 import type { UserRow } from "@/server/mappers";
 import { clearSessionCookie, setSessionCookie, userFromRequest } from "@/server/session";
 import * as workspaces from "@/server/workspaces";
@@ -88,6 +94,9 @@ route(
 
 // --- Invites addressed to me -----------------------------------------------
 route("GET", "me/invites", ({ user }) => workspaces.myInvites(user));
+route("GET", "invites/:id/preview", ({ params }) => workspaces.invitePreview(params.id), {
+  public: true,
+});
 route("POST", "invites/:id/accept", ({ user, params }) => workspaces.acceptInvite(user, params.id));
 route("DELETE", "invites/:id", ({ user, params }) => {
   workspaces.revokeInvite(user, params.id);
@@ -182,6 +191,65 @@ route("POST", "issues/:id/time", ({ user, params, body }) => {
   return ok;
 });
 
+// --- Subscriptions, inbox -------------------------------------------------------
+route("GET", "issues/:id/subscription", ({ user, params }) => ({
+  subscribed: notifications.isSubscribed(user.id, params.id),
+}));
+route("PATCH", "issues/:id/subscription", ({ user, params, body }) =>
+  notifications.setSubscribed(user.id, params.id, Boolean(body.subscribed)),
+);
+route("GET", "workspaces/:id/inbox", ({ user, params }) =>
+  notifications.listInbox(user.id, params.id),
+);
+route("GET", "workspaces/:id/inbox/unread", ({ user, params }) =>
+  notifications.unreadCount(user.id, params.id),
+);
+route("POST", "workspaces/:id/inbox/read", ({ user, params, body }) =>
+  notifications.markRead(user.id, params.id, body.ids),
+);
+route("DELETE", "attachments/:id", ({ user, params }) => {
+  attachments.deleteAttachment(user.id, params.id);
+  return ok;
+});
+
+// --- Saved views ------------------------------------------------------------------
+route("GET", "workspaces/:id/views", ({ user, params }) => views.listViews(user.id, params.id));
+route("POST", "workspaces/:id/views", ({ user, params, body }) =>
+  views.createView(user.id, params.id, body),
+);
+route("DELETE", "views/:id", ({ user, params }) => {
+  views.deleteView(user.id, params.id);
+  return ok;
+});
+
+// --- Webhooks and automation rules -----------------------------------------------
+route("GET", "workspaces/:id/webhooks", ({ user, params }) =>
+  webhooks.listWebhooks(user.id, params.id),
+);
+route("POST", "workspaces/:id/webhooks", ({ user, params, body }) =>
+  webhooks.createWebhook(user.id, params.id, body),
+);
+route("DELETE", "webhooks/:id", ({ user, params }) => {
+  webhooks.deleteWebhook(user.id, params.id);
+  return ok;
+});
+route("GET", "projects/:id/rules", ({ user, params }) => automations.listRules(user.id, params.id));
+route("POST", "projects/:id/rules", ({ user, params, body }) =>
+  automations.createRule(user.id, params.id, body),
+);
+route("DELETE", "rules/:id", ({ user, params }) => {
+  automations.deleteRule(user.id, params.id);
+  return ok;
+});
+
+// --- API keys -----------------------------------------------------------------
+route("GET", "me/api-keys", ({ user }) => apiKeys.listApiKeys(user.id));
+route("POST", "me/api-keys", ({ user, body }) => apiKeys.createApiKey(user.id, body.name));
+route("DELETE", "me/api-keys/:id", ({ user, params }) => {
+  apiKeys.revokeApiKey(user.id, params.id);
+  return ok;
+});
+
 // --- Instance admin ---------------------------------------------------------
 route("GET", "admin/settings", ({ user }) => {
   if (!user.is_instance_admin) throw new HttpError(403, "Instance admins only.");
@@ -216,8 +284,10 @@ function match(method: string, segments: string[]) {
  * cross-site JSON POST without a CORS preflight, which this API never grants,
  * so together with SameSite=Lax cookies this blocks CSRF.
  */
-function checkSameOrigin(request: NextRequest) {
+function checkSameOrigin(request: NextRequest, viaApiKey: boolean) {
   const origin = request.headers.get("origin");
+  // API-key requests carry no cookies, so cross-site forgery doesn't apply.
+  if (viaApiKey) return;
   if (origin) {
     const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
     try {
@@ -244,9 +314,13 @@ export async function handle(request: NextRequest, segments: string[]) {
       );
     }
 
+    const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const apiUser = bearer ? apiKeys.userFromApiKey(bearer) : null;
+    if (bearer && !apiUser) throw unauthorized("That API key isn't valid.");
+
     let body: Record<string, unknown> = {};
     if (method !== "GET") {
-      checkSameOrigin(request);
+      checkSameOrigin(request, Boolean(apiUser));
       const text = await request.text();
       if (text) {
         try {
@@ -260,7 +334,7 @@ export async function handle(request: NextRequest, segments: string[]) {
       }
     }
 
-    const user = userFromRequest(request);
+    const user = apiUser ?? userFromRequest(request);
     if (!r.public && !user) throw unauthorized();
 
     const result = await r.handler({ request, params, body, user: user as UserRow });

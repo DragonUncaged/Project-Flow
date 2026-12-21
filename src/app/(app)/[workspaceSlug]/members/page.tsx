@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Mail, Trash2, UserPlus } from "lucide-react";
+import { Link2, Loader2, Mail, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -76,7 +76,7 @@ export default function MembersPage() {
       toast.error(error.message);
     } else {
       toast.success(
-        `Invited ${cleanEmail} — they'll see the invite when they sign up or log in with that email.`,
+        `Invited ${cleanEmail}. Copy the invite link next to their email to send it.`,
       );
       setEmail("");
       queryClient.invalidateQueries({
@@ -84,6 +84,16 @@ export default function MembersPage() {
       });
     }
     setInviting(false);
+  }
+
+  async function copyInviteLink(id: string) {
+    const link = `${window.location.origin}/register?invite=${id}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      toast.success("Invite link copied. Send it to them however you like.");
+    } catch {
+      toast.message(link);
+    }
   }
 
   async function revokeInvite(id: string) {
@@ -196,7 +206,17 @@ export default function MembersPage() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="ml-auto size-7 text-muted-foreground hover:text-destructive"
+                      className="ml-auto size-7 text-muted-foreground"
+                      aria-label="Copy invite link"
+                      title="Copy invite link"
+                      onClick={() => copyInviteLink(invite.id)}
+                    >
+                      <Link2 className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-destructive"
                       aria-label="Revoke invite"
                       onClick={() => revokeInvite(invite.id)}
                     >
