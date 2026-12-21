@@ -3,11 +3,12 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Layers, Loader2, Plus } from "lucide-react";
+import { Layers, Loader2, Lock, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { useCanWrite, useWorkspace } from "@/components/workspace-context";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Card,
   CardDescription,
@@ -39,6 +40,7 @@ function ProjectsContent() {
   const [keyInput, setKeyInput] = useState("");
   const [keyTouched, setKeyTouched] = useState(false);
   const [description, setDescription] = useState("");
+  const [isPrivate, setIsPrivate] = useState(false);
   const [creating, setCreating] = useState(false);
 
   // ?new=1 (from the sidebar/palette) opens the dialog; closing strips it.
@@ -65,7 +67,12 @@ function ProjectsContent() {
     let error: Error | null = null;
     try {
       await api(`workspaces/${workspace.id}/projects`, {
-        body: { name: name.trim(), key: cleanKey, description: description.trim() || null },
+        body: {
+          name: name.trim(),
+          key: cleanKey,
+          description: description.trim() || null,
+          visibility: isPrivate ? "private" : "workspace",
+        },
       });
     } catch (e) {
       error = e as Error;
@@ -83,6 +90,7 @@ function ProjectsContent() {
     setKeyInput("");
     setKeyTouched(false);
     setDescription("");
+    setIsPrivate(false);
     setCreating(false);
     router.refresh();
   }
@@ -133,6 +141,9 @@ function ProjectsContent() {
                       {project.key.slice(0, 2)}
                     </span>
                     <span className="truncate">{project.name}</span>
+                    {project.visibility === "private" && (
+                      <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Private project" />
+                    )}
                     <span className="ml-auto font-mono text-xs font-normal text-muted-foreground">
                       {project.key}
                     </span>
@@ -202,6 +213,19 @@ function ProjectsContent() {
                 className="min-h-16"
               />
             </div>
+            <label className="flex items-start gap-2.5 text-sm">
+              <Checkbox
+                checked={isPrivate}
+                onCheckedChange={(v) => setIsPrivate(v === true)}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-medium">Private project</span>
+                <span className="block text-muted-foreground">
+                  Only people you add, and workspace admins, can see it.
+                </span>
+              </span>
+            </label>
             <DialogFooter>
               <Button
                 type="button"

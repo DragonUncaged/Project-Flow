@@ -1,7 +1,7 @@
 import { getDb, newId } from "@/server/db";
 import { badRequest, conflict, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
-import { projectWorkspace, requireAdmin, requireMember } from "@/server/permissions";
+import { projectWorkspace, requireProjectAccess } from "@/server/permissions";
 
 /**
  * Each project has its own workflow, like a Linear team. Every status sits in
@@ -76,7 +76,7 @@ export function defaultStatusKey(projectId: string): string {
 }
 
 export function listStatuses(userId: string, projectId: string) {
-  requireMember(userId, projectWorkspace(projectId));
+  requireProjectAccess(userId, projectId);
   return statusesOf(projectId);
 }
 
@@ -117,7 +117,7 @@ export function createStatus(
   projectId: string,
   input: { name?: unknown; category?: unknown; color?: unknown },
 ) {
-  requireAdmin(userId, projectWorkspace(projectId));
+  requireProjectAccess(userId, projectId, "admin");
   const name = cleanName(input.name);
   const category = cleanCategory(input.category ?? "started");
   let key = keyFrom(name);
@@ -155,7 +155,7 @@ export function updateStatus(
   input: { name?: unknown; category?: unknown; color?: unknown; position?: unknown },
 ) {
   const row = getStatusRow(statusId);
-  requireAdmin(userId, projectWorkspace(row.project_id));
+  requireProjectAccess(userId, row.project_id, "admin");
   const next = {
     name: input.name === undefined ? row.name : cleanName(input.name),
     category: input.category === undefined ? row.category : cleanCategory(input.category),
@@ -173,7 +173,7 @@ export function updateStatus(
 /** Delete a status, moving its issues to another status of the same project. */
 export function deleteStatus(userId: string, statusId: string, moveTo: unknown) {
   const row = getStatusRow(statusId);
-  requireAdmin(userId, projectWorkspace(row.project_id));
+  requireProjectAccess(userId, row.project_id, "admin");
   const list = statusesOf(row.project_id);
   if (list.length <= 1) throw conflict("A project needs at least one status.");
   const target = requireStatus(row.project_id, moveTo);

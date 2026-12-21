@@ -4,7 +4,7 @@ import path from "node:path";
 import { dataDir, getDb, newId, now } from "@/server/db";
 import { badRequest, forbidden, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
-import { canAdminister, issueWorkspace, requireMember, requireWriter } from "@/server/permissions";
+import { canAdminister, requireIssueAccess } from "@/server/permissions";
 
 /** Files live in DATA_DIR/uploads, named by id; the database keeps the metadata. */
 export function uploadsDir() {
@@ -32,15 +32,14 @@ function cleanFilename(name: string) {
 }
 
 export function listAttachments(userId: string, issueId: string): AttachmentRow[] {
-  requireMember(userId, issueWorkspace(issueId).workspaceId);
+  requireIssueAccess(userId, issueId);
   return getDb()
     .prepare("select * from attachments where issue_id = ? order by created_at asc, rowid asc")
     .all(issueId) as AttachmentRow[];
 }
 
 export async function saveAttachment(userId: string, issueId: string, file: File) {
-  const { workspaceId } = issueWorkspace(issueId);
-  requireWriter(userId, workspaceId);
+  const { workspaceId } = requireIssueAccess(userId, issueId, "write");
   if (file.size === 0) throw badRequest("That file is empty.");
   if (file.size > MAX_BYTES) {
     throw badRequest(`Files can be up to ${Math.round(MAX_BYTES / 1024 / 1024)} MB.`);
@@ -63,7 +62,7 @@ export function readAttachment(userId: string, attachmentId: string) {
     | AttachmentRow
     | undefined;
   if (!row) throw notFound();
-  requireMember(userId, issueWorkspace(row.issue_id).workspaceId);
+  requireIssueAccess(userId, row.issue_id);
   const file = path.join(uploadsDir(), row.id);
   if (!fs.existsSync(file)) throw notFound("The file is missing from the data folder.");
   return { row, data: fs.readFileSync(file), inline: INLINE_TYPES.has(row.mime) };
@@ -74,8 +73,7 @@ export function deleteAttachment(userId: string, attachmentId: string) {
     | AttachmentRow
     | undefined;
   if (!row) throw notFound();
-  const { workspaceId } = issueWorkspace(row.issue_id);
-  const role = requireMember(userId, workspaceId);
+  const { workspaceId, role } = requireIssueAccess(userId, row.issue_id);
   if (row.uploader_id !== userId && !canAdminister(role)) throw forbidden();
   getDb().prepare("delete from attachments where id = ?").run(attachmentId);
   fs.rmSync(path.join(uploadsDir(), row.id), { force: true });

@@ -7,7 +7,7 @@ import { getDb } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import * as issues from "@/server/issues";
 import type { UserRow } from "@/server/mappers";
-import { projectWorkspace, requireMember } from "@/server/permissions";
+import { projectWorkspace, requireProjectAccess, visibleProjectIds } from "@/server/permissions";
 import { statusesForWorkspace } from "@/server/statuses";
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -39,7 +39,7 @@ function projectIdFrom(user: UserRow, workspace: unknown, project: unknown): str
   const text = String(project ?? "");
   const byId = getDb().prepare("select id from projects where id = ?").get(text) as { id: string } | undefined;
   if (byId) {
-    requireMember(user.id, projectWorkspace(byId.id));
+    requireProjectAccess(user.id, byId.id);
     return byId.id;
   }
   const workspaceId = workspaceIdFrom(user, workspace);
@@ -47,6 +47,7 @@ function projectIdFrom(user: UserRow, workspace: unknown, project: unknown): str
     .prepare("select id from projects where workspace_id = ? and key = ?")
     .get(workspaceId, text.toUpperCase()) as { id: string } | undefined;
   if (!byKey) throw new HttpError(404, "Project not found. Use list_projects.");
+  requireProjectAccess(user.id, byKey.id);
   return byKey.id;
 }
 
@@ -115,11 +116,12 @@ const TOOLS: Tool[] = [
     run: (user, args) => {
       const workspaceId = workspaceIdFrom(user, args.workspace);
       const statuses = statusesForWorkspace(workspaceId);
+      const visible = visibleProjectIds(user.id, workspaceId);
       return (
         getDb()
           .prepare("select id, key, name, description from projects where workspace_id = ? and status = 'active' order by name")
           .all(workspaceId) as { id: string }[]
-      ).map((p) => ({
+      ).filter((p) => visible.has(p.id)).map((p) => ({
         ...p,
         statuses: (statuses[p.id] ?? []).map((s) => ({ key: s.key, name: s.name, category: s.category })),
       }));

@@ -6,6 +6,7 @@ import { HttpError, badRequest, unauthorized } from "@/server/errors";
 import * as attachments from "@/server/attachments";
 import * as automations from "@/server/automations";
 import * as issues from "@/server/issues";
+import * as labels from "@/server/labels";
 import * as notifications from "@/server/notifications";
 import * as statuses from "@/server/statuses";
 import * as views from "@/server/views";
@@ -128,6 +129,18 @@ route("POST", "workspaces/:id/invites", ({ user, params, body }) =>
 route("POST", "workspaces/:id/projects", ({ user, params, body }) =>
   workspaces.createProject(user.id, params.id, body),
 );
+route("PATCH", "projects/:id", ({ user, params, body }) => workspaces.updateProject(user.id, params.id, body));
+route("GET", "projects/:id/members", ({ user, params }) => workspaces.listProjectMembers(user.id, params.id));
+route("POST", "projects/:id/members", ({ user, params, body }) =>
+  workspaces.addProjectMember(user.id, params.id, body),
+);
+route("DELETE", "projects/:id/members/:userId", ({ user, params }) =>
+  workspaces.removeProjectMember(user.id, params.id, params.userId),
+);
+route("GET", "workspaces/:id/labels", ({ user, params }) => labels.listLabels(user.id, params.id));
+route("POST", "workspaces/:id/labels", ({ user, params, body }) => labels.createLabel(user.id, params.id, body));
+route("PATCH", "labels/:id", ({ user, params, body }) => labels.updateLabel(user.id, params.id, body));
+route("DELETE", "labels/:id", ({ user, params }) => labels.deleteLabel(user.id, params.id));
 route("GET", "workspaces/:id/issues", ({ user, params }) =>
   issues.listWorkspaceIssues(user.id, params.id),
 );
