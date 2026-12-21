@@ -11,6 +11,7 @@ import {
   Layers,
   Plus,
   Settings,
+  Lock,
   SquarePen,
   Users,
 } from "lucide-react";
@@ -168,6 +169,9 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
                     {project.key.slice(0, 2)}
                   </span>
                   <span className="truncate">{project.name}</span>
+                  {project.visibility === "private" && (
+                    <Lock className="ml-auto size-3 shrink-0 opacity-60" aria-label="Private project" />
+                  )}
                 </Link>
               );
             })}

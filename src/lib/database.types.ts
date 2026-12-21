@@ -139,6 +139,7 @@ export interface Database {
           description: string | null;
           status: "active" | "archived";
           lead_id: string | null;
+          visibility: "workspace" | "private";
           next_issue_number: number;
           created_at: string;
           updated_at: string;
@@ -151,6 +152,7 @@ export interface Database {
           description?: string | null;
           status?: "active" | "archived";
           lead_id?: string | null;
+          visibility?: "workspace" | "private";
         };
         Update: {
           key?: string;
@@ -456,3 +458,13 @@ export type IssueWithRelations = Issue & {
 export type CommentWithAuthor = Comment & { author: Profile | null };
 
 export type MemberWithProfile = WorkspaceMember & { profile: Profile | null };
+
+export type ProjectVisibility = "workspace" | "private";
+
+export interface WorkspaceLabel {
+  id: string;
+  workspace_id: string;
+  name: string;
+  color: string;
+  created_at: string;
+}

@@ -7,6 +7,8 @@ import { EventEmitter } from "node:events";
  */
 export interface LiveEvent {
   workspaceId: string;
+  /** Set for changes inside a project, so private projects only notify their members. */
+  projectId?: string;
   /** e.g. `project:<id>`, `issue:<id>`, `comments:<issueId>`, `workspace:<id>` */
   topics: string[];
 }

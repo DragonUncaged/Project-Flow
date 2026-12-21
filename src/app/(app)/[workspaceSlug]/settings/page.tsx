@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { ServerAdminCard } from "@/components/server-admin-card";
 import { WorkflowCard } from "@/components/workflow-card";
+import { LabelsCard, ProjectAccessCard } from "@/components/settings-access";
 import { ApiKeysCard, AutomationsCard, WebhooksCard } from "@/components/settings-integrations";
 import { useWorkspace } from "@/components/workspace-context";
 import {
@@ -126,7 +127,9 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
+      <ProjectAccessCard />
       {isAdmin && <WorkflowCard />}
+      <LabelsCard />
       <ApiKeysCard />
       {isAdmin && <WebhooksCard />}
       {isAdmin && <AutomationsCard />}
