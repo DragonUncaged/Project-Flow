@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Kanban, List, Plus } from "lucide-react";
+import { CalendarDays, Kanban, List, Plus } from "lucide-react";
 
 import { useCanWrite, useWorkspace } from "@/components/workspace-context";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ export function ProjectHeader({ project }: { project: Project }) {
   const views = [
     { href: `${base}/board`, label: "Board", icon: Kanban },
     { href: `${base}/list`, label: "List", icon: List },
+    { href: `${base}/calendar`, label: "Calendar", icon: CalendarDays },
   ];
 
   return (

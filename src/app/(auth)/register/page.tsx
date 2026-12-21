@@ -22,6 +22,8 @@ function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const inviteId = searchParams.get("invite");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [invite, setInvite] = useState<{ email: string; workspace: { name: string } } | null>(
     null,
   );
@@ -34,8 +36,6 @@ function RegisterForm() {
       .then(setInvite)
       .catch((e: Error) => setError(e.message));
   }, [inviteId]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

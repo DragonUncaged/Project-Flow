@@ -160,7 +160,7 @@ describe("search and views", () => {
 
   it("keeps private views private", () => {
     const w = world();
-    views.createView(w.member.id, w.workspace.id, { name: "Mine", filters: { status: ["todo"] } });
+    views.createView(w.member.id, w.workspace.id, { name: "Mine", filters: { status: "todo" } });
     views.createView(w.member.id, w.workspace.id, { name: "Team", filters: {}, shared: true });
     expect(views.listViews(w.admin.id, w.workspace.id).map((v) => v.name)).toEqual(["Team"]);
     expect(views.listViews(w.member.id, w.workspace.id).map((v) => v.name)).toEqual(["Mine", "Team"]);

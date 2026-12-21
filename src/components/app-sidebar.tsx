@@ -4,7 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
+  CircleUser,
+  Eye,
   Home,
+  Inbox,
   Layers,
   Plus,
   Settings,
@@ -19,10 +22,14 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useUiStore } from "@/stores/ui-store";
+import { useUnreadCount } from "@/hooks/use-extras";
+import { useSavedViews } from "@/hooks/use-views";
 import { cn } from "@/lib/utils";
 
 export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { workspace, projects } = useWorkspace();
+  const { workspace, projects, profile } = useWorkspace();
+  const { data: unread } = useUnreadCount(workspace.id, profile.id);
+  const { data: savedViews } = useSavedViews(workspace.id);
   const canWrite = useCanWrite();
   const pathname = usePathname();
   const openCreateIssue = useUiStore((s) => s.openCreateIssue);
@@ -31,6 +38,8 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   const nav = [
     { href: base, label: "Dashboard", icon: Home, exact: true },
+    { href: `${base}/inbox`, label: "Inbox", icon: Inbox, count: unread?.unread ?? 0 },
+    { href: `${base}/my-issues`, label: "My issues", icon: CircleUser },
     { href: `${base}/projects`, label: "Projects", icon: Layers },
     { href: `${base}/analytics`, label: "Analytics", icon: BarChart3 },
     { href: `${base}/members`, label: "Members", icon: Users },
@@ -84,9 +93,41 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
             >
               <item.icon className="size-4" />
               {item.label}
+              {"count" in item && item.count ? (
+                <span className="ml-auto rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">
+                  {item.count > 99 ? "99+" : item.count}
+                </span>
+              ) : null}
             </Link>
           ))}
         </nav>
+
+        {savedViews && savedViews.length > 0 && (
+          <div className="mt-6">
+            <div className="px-2.5 pb-1.5">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Views
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {savedViews.map((view) => {
+                const project = projects.find((p) => p.id === view.filters.projectId);
+                if (!project) return null;
+                return (
+                  <Link
+                    key={view.id}
+                    href={`${base}/projects/${project.key}/list?view=${view.id}`}
+                    onClick={onNavigate}
+                    className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                  >
+                    <Eye className="size-4" />
+                    <span className="truncate">{view.name}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="mt-6">
           <div className="flex items-center justify-between px-2.5 pb-1.5">

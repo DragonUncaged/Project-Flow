@@ -6,13 +6,14 @@ import { canAdminister, requireMember } from "@/server/permissions";
  * Saved views: a named set of list filters. Private by default; a shared view
  * shows for everyone in the workspace.
  */
+/** Same shape as the list page's filters, plus the project it belongs to. */
 export interface ViewFilters {
-  projectId?: string | null;
-  status?: string[];
-  priority?: string[];
-  assignee?: string[];
-  label?: string[];
+  projectId: string | null;
   search?: string;
+  status?: string;
+  priority?: string;
+  assignee?: string;
+  label?: string;
 }
 
 export interface SavedView {
@@ -40,17 +41,15 @@ const toView = (r: Row): SavedView => ({
 });
 
 function cleanFilters(input: unknown): ViewFilters {
-  if (!input || typeof input !== "object") return {};
-  const f = input as Record<string, unknown>;
-  const list = (v: unknown) =>
-    Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, 20) : undefined;
+  const f = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const text = (v: unknown, max = 100) => (typeof v === "string" ? v.slice(0, max) : undefined);
   return {
-    projectId: typeof f.projectId === "string" ? f.projectId : null,
-    status: list(f.status),
-    priority: list(f.priority),
-    assignee: list(f.assignee),
-    label: list(f.label),
-    search: typeof f.search === "string" ? f.search.slice(0, 200) : undefined,
+    projectId: text(f.projectId) ?? null,
+    search: text(f.search, 200),
+    status: text(f.status),
+    priority: text(f.priority),
+    assignee: text(f.assignee),
+    label: text(f.label),
   };
 }
 
