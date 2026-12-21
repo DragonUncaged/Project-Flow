@@ -31,8 +31,9 @@ setup page that creates the **server admin** account and your first workspace.
 After that, sign-up is invite only (the admin can open it under
 **Settings → Server**).
 
-Everything lives in the `/data` volume: the database (`projectflow.db`) and
-nightly backups (`backups/`, newest 7 kept). No other services, no env vars
+Everything lives in the `/data` volume: the database (`projectflow.db`),
+attachments (`uploads/`) and nightly backups (`backups/`, newest 7 kept;
+attachments are not in the database backup, so back up the whole volume). No other services, no env vars
 required.
 
 | Task | How |
@@ -43,7 +44,9 @@ required.
 | HTTPS | Put any reverse proxy (Caddy, nginx, Traefik) in front of port 3000 |
 | Health check | `GET /api/health` (used by the image's `HEALTHCHECK`) |
 
-Optional settings are in [`.env.example`](.env.example). If you bind-mount a
+For scripted installs, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (plus optional
+`ADMIN_NAME` and `WORKSPACE_NAME`) and the admin is created on first start, so
+the setup page is skipped. Optional settings are in [`.env.example`](.env.example). If you bind-mount a
 host folder instead of a named volume, make it writable by UID 1000
 (`chown 1000 ./data`).
 
@@ -54,8 +57,19 @@ host folder instead of a named volume, make it writable by UID 1000
 - 🔐 **Auth & multi-tenancy** — built-in email/password accounts (scrypt
   hashes, httpOnly session cookies); workspaces with role-based access
   (owner / admin / member / viewer) checked on the server for every request.
-- 🛠️ **Server admin** — first-run setup, invite-only or open sign-up, one-click
-  database backup.
+- 🛠️ **Server admin** — first-run setup (or env vars), invite-only or open
+  sign-up, copyable invite links, one-click database backup.
+- 📥 **Inbox** — assignments, `@mentions`, comments and status changes on
+  issues you follow; follow or unfollow any issue.
+- 📎 **Attachments** — files and screenshots on issues, stored in the data
+  volume.
+- 🔎 **Search** — full-text over titles and descriptions, or jump by key (`MA-12`).
+- 👁️ **My issues, saved views and a calendar** — save any list filter as a
+  private or shared view; see due dates on a month grid.
+- ⚙️ **Automations** — per-project rules such as "when an issue moves to In
+  progress, assign it to whoever moved it".
+- 🔌 **API, webhooks and MCP** — personal API keys, signed JSON webhooks or
+  ntfy push alerts, and a built-in MCP server for AI assistants.
 - 🗂️ **Projects & issues** — issues carry status, priority, assignee, labels,
   due date, story points, subtasks, blocking **dependencies**, and time
   tracking. Issue keys (`MA-42`) are numbered atomically in one transaction.
@@ -133,6 +147,29 @@ The first visit opens `/setup`. Delete `./data` to start over.
 | `npm run lint` | ESLint |
 | `npm run typecheck` | typecheck |
 | `npm test` | server tests (permissions, accounts, issues) |
+
+---
+
+## API and MCP
+
+Create a key under **Settings → API keys** and send it as
+`Authorization: Bearer pf_…`. Every route under `/api` (see
+`src/server/router.ts`) works with a key and follows your workspace role.
+
+The MCP server lives at `/api/mcp` in the same container. For Claude Code:
+
+```bash
+claude mcp add --transport http projectflow https://pm.example.com/api/mcp \
+  --header "Authorization: Bearer pf_your_key"
+```
+
+Tools: `list_workspaces`, `list_projects`, `list_issues`, `my_issues`,
+`search_issues`, `get_issue`, `create_issue`, `update_issue`, `add_comment`.
+
+Webhooks (**Settings → Webhooks and alerts**, workspace admins) send
+`issue.created`, `issue.updated`, `issue.deleted` and `comment.created`. JSON
+webhooks carry `X-ProjectFlow-Signature: sha256=<HMAC of the body with your
+signing secret>`; ntfy webhooks post a one-line message to the topic URL.
 
 ---
 

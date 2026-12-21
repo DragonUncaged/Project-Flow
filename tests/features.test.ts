@@ -177,3 +177,42 @@ describe("webhooks", () => {
     expect(webhooks.sign("s", "body")).toMatch(/^sha256=[0-9a-f]{64}$/);
   });
 });
+
+describe("MCP server", () => {
+  it("lists tools and runs them as the key's owner", async () => {
+    const { handleRpc } = await import("@/server/mcp");
+    const w = world();
+    const me = user(w.member.id);
+    const init = handleRpc(me, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }) as {
+      result: { protocolVersion: string };
+    };
+    expect(init.result.protocolVersion).toBe("2025-06-18");
+    expect(handleRpc(me, { jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
+
+    const list = handleRpc(me, { jsonrpc: "2.0", id: 2, method: "tools/list" }) as { result: { tools: { name: string }[] } };
+    expect(list.result.tools.map((t) => t.name)).toContain("create_issue");
+
+    const call = (name: string, args: Record<string, unknown>) =>
+      handleRpc(me, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: args } }) as {
+        result: { content: { text: string }[]; isError?: boolean };
+      };
+    const created = JSON.parse(
+      call("create_issue", { workspace: "acme", project: "MA", title: "From MCP", assignee_email: "ada@example.com" })
+        .result.content[0].text,
+    );
+    expect(created).toMatchObject({ key: "MA-1", assignee: "Ada Lovelace" });
+    call("update_issue", { workspace: "acme", issue: "MA-1", status: "in_review" });
+    call("add_comment", { workspace: "acme", issue: "MA-1", body: "via MCP" });
+    const detail = JSON.parse(call("get_issue", { workspace: "acme", issue: "MA-1" }).result.content[0].text);
+    expect(detail).toMatchObject({ status: "in_review", comments: [{ body: "via MCP" }] });
+
+    // The outsider's key can't reach the workspace.
+    const outsider = handleRpc(user(w.outsider.id), {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "list_projects", arguments: { workspace: "acme" } },
+    }) as { result: { isError: boolean } };
+    expect(outsider.result.isError).toBe(true);
+  });
+});
