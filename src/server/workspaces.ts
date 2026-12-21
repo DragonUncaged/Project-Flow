@@ -275,6 +275,22 @@ export function revokeInvite(user: UserRow, inviteId: string) {
   getDb().prepare("delete from workspace_invites where id = ?").run(inviteId);
 }
 
+/**
+ * What an invite link shows before sign-up. The invite id is a random UUID,
+ * so the link itself is the secret; it reveals only the workspace name and
+ * the invited email.
+ */
+export function invitePreview(inviteId: string) {
+  const row = getDb()
+    .prepare(
+      `select i.email, i.role, w.name from workspace_invites i
+       join workspaces w on w.id = i.workspace_id where i.id = ?`,
+    )
+    .get(inviteId) as { email: string; role: WorkspaceRole; name: string } | undefined;
+  if (!row) throw notFound("This invite link is no longer valid.");
+  return { email: row.email, role: row.role, workspace: { name: row.name } };
+}
+
 /** Invites addressed to the signed-in user's email. */
 export function myInvites(user: UserRow) {
   const rows = getDb()

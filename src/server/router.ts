@@ -88,6 +88,9 @@ route(
 
 // --- Invites addressed to me -----------------------------------------------
 route("GET", "me/invites", ({ user }) => workspaces.myInvites(user));
+route("GET", "invites/:id/preview", ({ params }) => workspaces.invitePreview(params.id), {
+  public: true,
+});
 route("POST", "invites/:id/accept", ({ user, params }) => workspaces.acceptInvite(user, params.id));
 route("DELETE", "invites/:id", ({ user, params }) => {
   workspaces.revokeInvite(user, params.id);
