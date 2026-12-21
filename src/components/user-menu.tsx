@@ -15,7 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
 import { initials } from "@/lib/utils";
 
 export function UserMenu() {
@@ -24,8 +24,7 @@ export function UserMenu() {
   const router = useRouter();
 
   async function handleSignOut() {
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    await api("auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
   }

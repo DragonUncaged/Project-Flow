@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
 import {
   useMutation,
   useQuery,
@@ -12,102 +11,45 @@ import type {
   Database,
   IssueWithRelations,
 } from "@/lib/database.types";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
+import { useLiveInvalidate } from "@/hooks/use-live";
 
 type IssueInsert = Database["public"]["Tables"]["issues"]["Insert"];
 type IssueUpdate = Database["public"]["Tables"]["issues"]["Update"];
 
-/**
- * Both assignee and reporter reference profiles, so the FK constraint name
- * disambiguates the joins.
- */
-const ISSUE_SELECT =
-  "*, assignee:profiles!issues_assignee_id_fkey(*), reporter:profiles!issues_reporter_id_fkey(*)";
-
 export const issuesKey = (projectId: string) => ["issues", projectId] as const;
 
 export function useIssues(projectId: string, opts?: { enabled?: boolean }) {
-  const supabase = useMemo(() => createClient(), []);
-
   return useQuery({
     enabled: (opts?.enabled ?? true) && Boolean(projectId),
     queryKey: issuesKey(projectId),
-    queryFn: async (): Promise<IssueWithRelations[]> => {
-      const { data, error } = await supabase
-        .from("issues")
-        .select(ISSUE_SELECT)
-        .eq("project_id", projectId)
-        .order("sort_order", { ascending: true })
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data as unknown as IssueWithRelations[];
-    },
+    queryFn: () => api<IssueWithRelations[]>(`projects/${projectId}/issues`),
   });
 }
 
 /** Live-update the issues cache whenever anyone changes this project. */
 export function useIssuesRealtime(projectId: string) {
-  const queryClient = useQueryClient();
-
-  useEffect(() => {
-    if (!projectId) return;
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`issues-${projectId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "issues",
-          filter: `project_id=eq.${projectId}`,
-        },
-        () => {
-          queryClient.invalidateQueries({ queryKey: issuesKey(projectId) });
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [projectId, queryClient]);
+  useLiveInvalidate(projectId ? `project:${projectId}` : null, issuesKey(projectId));
 }
 
 /** All issues in a workspace, with their project — dashboard & analytics. */
 export function useWorkspaceIssues(workspaceId: string) {
-  const supabase = useMemo(() => createClient(), []);
-
   return useQuery({
     queryKey: ["workspace-issues", workspaceId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("issues")
-        .select(`${ISSUE_SELECT}, project:projects!inner(id, key, name, workspace_id)`)
-        .eq("project.workspace_id", workspaceId)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data as unknown as (IssueWithRelations & {
-        project: { id: string; key: string; name: string };
-      })[];
-    },
+    queryFn: () =>
+      api<
+        (IssueWithRelations & {
+          project: { id: string; key: string; name: string };
+        })[]
+      >(`workspaces/${workspaceId}/issues`),
   });
 }
 
 export function useCreateIssue(projectId: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
-    mutationFn: async (input: Omit<IssueInsert, "project_id">) => {
-      const { data, error } = await supabase
-        .from("issues")
-        .insert({ ...input, project_id: projectId })
-        .select(ISSUE_SELECT)
-        .single();
-      if (error) throw error;
-      return data as unknown as IssueWithRelations;
-    },
+    mutationFn: (input: Omit<IssueInsert, "project_id">) =>
+      api<IssueWithRelations>(`projects/${projectId}/issues`, { body: input }),
     onSuccess: (issue) => {
       queryClient.setQueryData<IssueWithRelations[]>(
         issuesKey(projectId),
@@ -121,12 +63,9 @@ export function useCreateIssue(projectId: string) {
 
 export function useUpdateIssue(projectId: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async ({ id, ...patch }: IssueUpdate & { id: string }) => {
-      const { error } = await supabase.from("issues").update(patch).eq("id", id);
-      if (error) throw error;
+      await api(`issues/${id}`, { method: "PATCH", body: patch });
     },
     // Optimistic update so drag-and-drop and inline edits feel instant.
     onMutate: async ({ id, ...patch }) => {
@@ -157,12 +96,9 @@ export function useUpdateIssue(projectId: string) {
 
 export function useDeleteIssue(projectId: string) {
   const queryClient = useQueryClient();
-  const supabase = useMemo(() => createClient(), []);
-
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("issues").delete().eq("id", id);
-      if (error) throw error;
+      await api(`issues/${id}`, { method: "DELETE" });
     },
     onSuccess: (_data, id) => {
       queryClient.setQueryData<IssueWithRelations[]>(

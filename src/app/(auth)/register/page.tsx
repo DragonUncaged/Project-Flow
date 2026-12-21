@@ -3,18 +3,17 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, MailCheck } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
 
 export default function RegisterPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -30,49 +29,22 @@ export default function RegisterPage() {
       return;
     }
 
-    const supabase = createClient();
-    const { data, error: signUpError } = await supabase.auth.signUp({
-      email: String(formData.get("email")),
-      password,
-      options: {
-        data: { full_name: String(formData.get("name")) },
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
-
-    if (signUpError) {
-      setError(signUpError.message);
-      setLoading(false);
-      return;
-    }
-
-    // When email confirmation is enabled there is no session yet.
-    if (!data.session) {
-      setAwaitingConfirmation(true);
+    try {
+      await api("auth/register", {
+        body: {
+          name: String(formData.get("name")),
+          email: String(formData.get("email")),
+          password,
+        },
+      });
+    } catch (signUpError) {
+      setError((signUpError as Error).message);
       setLoading(false);
       return;
     }
 
     router.push("/");
     router.refresh();
-  }
-
-  if (awaitingConfirmation) {
-    return (
-      <div className="space-y-4 text-center">
-        <MailCheck className="mx-auto size-10 text-primary" />
-        <h2 className="text-2xl font-semibold tracking-tight">
-          Check your email
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          We sent you a confirmation link. Click it to activate your account,
-          then sign in.
-        </p>
-        <Button asChild variant="outline" className="w-full">
-          <Link href="/login">Back to sign in</Link>
-        </Button>
-      </div>
-    );
   }
 
   return (

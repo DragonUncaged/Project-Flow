@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ServerAdminCard } from "@/components/server-admin-card";
 import { useWorkspace } from "@/components/workspace-context";
 import {
   AlertDialog,
@@ -27,12 +28,11 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
 
 export default function SettingsPage() {
-  const { workspace, role, profile } = useWorkspace();
+  const { workspace, role, isInstanceAdmin } = useWorkspace();
   const router = useRouter();
-  const supabase = useMemo(() => createClient(), []);
 
   const [name, setName] = useState(workspace.name);
   const [saving, setSaving] = useState(false);
@@ -44,10 +44,12 @@ export default function SettingsPage() {
     event.preventDefault();
     if (saving) return;
     setSaving(true);
-    const { error } = await supabase
-      .from("workspaces")
-      .update({ name: name.trim() })
-      .eq("id", workspace.id);
+    let error: Error | null = null;
+    try {
+      await api(`workspaces/${workspace.id}`, { method: "PATCH", body: { name: name.trim() } });
+    } catch (e) {
+      error = e as Error;
+    }
     if (error) {
       toast.error(error.message);
     } else {
@@ -58,12 +60,10 @@ export default function SettingsPage() {
   }
 
   async function handleDelete() {
-    const { error } = await supabase
-      .from("workspaces")
-      .delete()
-      .eq("id", workspace.id);
-    if (error) {
-      toast.error(error.message);
+    try {
+      await api(`workspaces/${workspace.id}`, { method: "DELETE" });
+    } catch (error) {
+      toast.error((error as Error).message);
       return;
     }
     toast.success("Workspace deleted");
@@ -72,13 +72,10 @@ export default function SettingsPage() {
   }
 
   async function handleLeave() {
-    const { error } = await supabase
-      .from("workspace_members")
-      .delete()
-      .eq("workspace_id", workspace.id)
-      .eq("user_id", profile.id);
-    if (error) {
-      toast.error(error.message);
+    try {
+      await api(`workspaces/${workspace.id}/leave`, { method: "POST" });
+    } catch (error) {
+      toast.error((error as Error).message);
       return;
     }
     router.push("/");
@@ -126,6 +123,8 @@ export default function SettingsPage() {
           </form>
         </CardContent>
       </Card>
+
+      {isInstanceAdmin && <ServerAdminCard />}
 
       <Card className="border-destructive/40">
         <CardHeader>

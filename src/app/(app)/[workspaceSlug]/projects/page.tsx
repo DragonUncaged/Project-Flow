@@ -25,11 +25,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
 import { suggestProjectKey } from "@/lib/utils";
 
 function ProjectsContent() {
-  const { workspace, projects, profile } = useWorkspace();
+  const { workspace, projects } = useWorkspace();
   const canWrite = useCanWrite();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -60,25 +60,19 @@ function ProjectsContent() {
     if (creating) return;
     setCreating(true);
 
-    const supabase = createClient();
     const cleanKey = key.trim().toUpperCase();
 
-    const { error } = await supabase.from("projects").insert({
-      workspace_id: workspace.id,
-      name: name.trim(),
-      key: cleanKey,
-      description: description.trim() || null,
-      lead_id: profile.id,
-    });
+    let error: Error | null = null;
+    try {
+      await api(`workspaces/${workspace.id}/projects`, {
+        body: { name: name.trim(), key: cleanKey, description: description.trim() || null },
+      });
+    } catch (e) {
+      error = e as Error;
+    }
 
     if (error) {
-      toast.error(
-        error.message.includes("duplicate")
-          ? `Key "${cleanKey}" is already used in this workspace.`
-          : error.message.includes("projects_key_check")
-            ? "Key must be 2–10 characters: letters and digits, starting with a letter."
-            : error.message,
-      );
+      toast.error(error.message);
       setCreating(false);
       return;
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
@@ -28,7 +28,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import type { Issue } from "@/lib/database.types";
-import { createClient } from "@/lib/supabase/client";
+import { api } from "@/lib/api";
 import { issueKey } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 
@@ -49,22 +49,15 @@ export function CommandPalette() {
   const setShortcutsHelpOpen = useUiStore((s) => s.setShortcutsHelpOpen);
 
   const [search, setSearch] = useState("");
-  const supabase = useMemo(() => createClient(), []);
 
-  // Cross-workspace issue search, powered by the trigram index.
+  // Workspace-wide issue title search.
   const { data: issueResults } = useQuery({
     enabled: open && search.trim().length >= 2,
     queryKey: ["issue-search", workspace.id, search],
-    queryFn: async (): Promise<SearchResult[]> => {
-      const { data, error } = await supabase
-        .from("issues")
-        .select("id, title, number, status, project:projects!inner(key, workspace_id)")
-        .eq("project.workspace_id", workspace.id)
-        .ilike("title", `%${search.trim()}%`)
-        .limit(8);
-      if (error) throw error;
-      return data as unknown as SearchResult[];
-    },
+    queryFn: () =>
+      api<SearchResult[]>(
+        `workspaces/${workspace.id}/search?q=${encodeURIComponent(search.trim())}`,
+      ),
     staleTime: 5_000,
   });
 

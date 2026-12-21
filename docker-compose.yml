@@ -1,0 +1,17 @@
+# The simplest way to run ProjectFlow: `docker compose up -d`, then open
+# http://localhost:3000 and create the admin account.
+services:
+  projectflow:
+    build: .
+    # image: ghcr.io/dragonuncaged/projectflow:latest   # once an image is published
+    ports:
+      - "3000:3000"
+    volumes:
+      - projectflow-data:/data
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped
+
+volumes:
+  projectflow-data:

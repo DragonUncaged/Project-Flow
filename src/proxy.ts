@@ -1,9 +1,28 @@
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 
-import { updateSession } from "@/lib/supabase/proxy";
+const SESSION_COOKIE = "pf_session";
+const PUBLIC_PATHS = ["/login", "/register", "/setup", "/api"];
 
-export async function proxy(request: NextRequest) {
-  return updateSession(request);
+function isPublicPath(pathname: string) {
+  return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+}
+
+/**
+ * Cheap route guard: pages without a session cookie go to /login. Pages and
+ * API routes still check the session itself against the database.
+ */
+export function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (isPublicPath(pathname) || pathname === "/") return NextResponse.next();
+
+  if (!request.cookies.get(SESSION_COOKIE)?.value) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = "";
+    url.searchParams.set("next", pathname);
+    return NextResponse.redirect(url);
+  }
+  return NextResponse.next();
 }
 
 export const config = {
