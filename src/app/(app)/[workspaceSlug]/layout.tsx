@@ -20,7 +20,7 @@ export default async function WorkspaceLayout({
 
   // A workspace the user isn't a member of looks the same as one that
   // doesn't exist: both are a 404.
-  const context = loadWorkspaceContext(user, workspaceSlug);
+  const context = await loadWorkspaceContext(user, workspaceSlug);
   if (!context) notFound();
 
   return (

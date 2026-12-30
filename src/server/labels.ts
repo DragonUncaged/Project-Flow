@@ -1,4 +1,4 @@
-import { getDb, newId, now } from "@/server/db";
+import { exec, many, newId, now, one, transaction } from "@/server/db";
 import { badRequest, conflict, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
 import { requireAdmin, requireMember, requireWriter } from "@/server/permissions";
@@ -33,7 +33,9 @@ export const LABEL_COLORS = [
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 function cleanName(value: unknown) {
-  const name = String(value ?? "").trim().toLowerCase();
+  const name = String(value ?? "")
+    .trim()
+    .toLowerCase();
   if (!name || name.length > 40) throw badRequest("A label needs a name of up to 40 characters.");
   return name;
 }
@@ -51,100 +53,116 @@ function colorFor(name: string) {
   return LABEL_COLORS[hash % (LABEL_COLORS.length - 1)];
 }
 
-export function labelsOf(workspaceId: string): Label[] {
-  return getDb()
-    .prepare("select * from labels where workspace_id = ? order by name")
-    .all(workspaceId) as Label[];
+export async function labelsOf(workspaceId: string): Promise<Label[]> {
+  return await many<Label>("select * from projectflow.labels where workspace_id = $1 order by name", [
+    workspaceId,
+  ]);
 }
 
 /** Called when an issue is saved: any label name it uses becomes a workspace label. */
-export function ensureLabels(workspaceId: string, names: string[]) {
+export async function ensureLabels(workspaceId: string, names: string[]) {
   if (names.length === 0) return;
-  const stmt = getDb().prepare(
-    "insert into labels (id, workspace_id, name, color, created_at) values (?, ?, ?, ?, ?) on conflict do nothing",
+  // Always in the same order, so two issues saved together can't block each other.
+  const sorted = [...names].sort();
+  const added = await exec(
+    `insert into projectflow.labels (id, workspace_id, name, color, created_at)
+     select l.id, $1, l.name, l.color, $2
+     from unnest($3::text[], $4::text[], $5::text[]) as l (id, name, color)
+     on conflict do nothing`,
+    [workspaceId, now(), sorted.map(() => newId()), sorted, sorted.map(colorFor)],
   );
-  const ts = now();
-  let added = false;
-  for (const name of names) added = stmt.run(newId(), workspaceId, name, colorFor(name), ts).changes > 0 || added;
-  if (added) publish({ workspaceId, topics: [`workspace:${workspaceId}`] });
+  if (added > 0) publish({ workspaceId, topics: [`workspace:${workspaceId}`] });
 }
 
-export function listLabels(userId: string, workspaceId: string) {
-  requireMember(userId, workspaceId);
-  return labelsOf(workspaceId);
+export async function listLabels(userId: string, workspaceId: string) {
+  await requireMember(userId, workspaceId);
+  return await labelsOf(workspaceId);
 }
 
-export function createLabel(userId: string, workspaceId: string, input: { name?: unknown; color?: unknown }) {
-  requireWriter(userId, workspaceId);
+export async function createLabel(
+  userId: string,
+  workspaceId: string,
+  input: { name?: unknown; color?: unknown },
+) {
+  await requireWriter(userId, workspaceId);
   const name = cleanName(input.name);
   const color = cleanColor(input.color, colorFor(name));
-  const id = newId();
-  const result = getDb()
-    .prepare(
-      "insert into labels (id, workspace_id, name, color, created_at) values (?, ?, ?, ?, ?) on conflict do nothing",
-    )
-    .run(id, workspaceId, name, color, now());
-  if (result.changes === 0) throw conflict(`There's already a label called "${name}".`);
+  const label = await one<Label>(
+    `insert into projectflow.labels (id, workspace_id, name, color, created_at)
+     values ($1, $2, $3, $4, $5) on conflict do nothing returning *`,
+    [newId(), workspaceId, name, color, now()],
+  );
+  if (!label) throw conflict(`There's already a label called "${name}".`);
   publish({ workspaceId, topics: [`workspace:${workspaceId}`] });
-  return getDb().prepare("select * from labels where id = ?").get(id) as Label;
+  return label;
 }
 
-function getLabel(id: string) {
-  const row = getDb().prepare("select * from labels where id = ?").get(id) as Label | undefined;
+async function getLabel(id: string) {
+  const row = await one<Label>("select * from projectflow.labels where id = $1", [id]);
   if (!row) throw notFound();
   return row;
 }
 
 /** Rewrite one label name on every issue in the workspace (or drop it when `to` is null). */
 function relabelIssues(workspaceId: string, from: string, to: string | null) {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `select i.id, i.labels from issues i join projects p on p.id = i.project_id, json_each(i.labels) j
-       where p.workspace_id = ? and j.value = ? group by i.id`,
-    )
-    .all(workspaceId, from) as { id: string; labels: string }[];
-  const update = db.prepare("update issues set labels = ? where id = ?");
-  for (const row of rows) {
-    const current = JSON.parse(row.labels) as string[];
-    const next = [...new Set(current.map((l) => (l === from ? to : l)).filter((l): l is string => l !== null))];
-    update.run(JSON.stringify(next), row.id);
-  }
-  return rows.length;
+  return exec(
+    `update projectflow.issues i
+     set labels = (
+       select coalesce(jsonb_agg(l.name order by l.position), '[]')
+       from (
+         select e.name, min(e.position) as position
+         from (
+           select case when value = $2::text then $3::text else value end as name, position
+           from jsonb_array_elements_text(i.labels) with ordinality as x (value, position)
+         ) e
+         where e.name is not null
+         group by e.name
+       ) l
+     )
+     from projectflow.projects p
+     where p.id = i.project_id and p.workspace_id = $1 and i.labels @> jsonb_build_array($2::text)`,
+    [workspaceId, from, to],
+  );
 }
 
-export function updateLabel(userId: string, labelId: string, input: { name?: unknown; color?: unknown }) {
-  const label = getLabel(labelId);
-  requireAdmin(userId, label.workspace_id);
-  const db = getDb();
+export async function updateLabel(
+  userId: string,
+  labelId: string,
+  input: { name?: unknown; color?: unknown },
+) {
+  const label = await getLabel(labelId);
+  await requireAdmin(userId, label.workspace_id);
+
   const name = input.name === undefined ? label.name : cleanName(input.name);
   const color = cleanColor(input.color, label.color);
-  db.transaction(() => {
+  await transaction(async () => {
     if (name !== label.name) {
-      const taken = db
-        .prepare("select 1 from labels where workspace_id = ? and name = ? and id <> ?")
-        .get(label.workspace_id, name, labelId);
+      const taken = await one(
+        "select 1 from projectflow.labels where workspace_id = $1 and name = $2 and id <> $3",
+        [label.workspace_id, name, labelId],
+      );
       if (taken) throw conflict(`There's already a label called "${name}".`);
-      relabelIssues(label.workspace_id, label.name, name);
+      await relabelIssues(label.workspace_id, label.name, name);
     }
-    db.prepare("update labels set name = ?, color = ? where id = ?").run(name, color, labelId);
-  })();
+    await exec("update projectflow.labels set name = $1, color = $2 where id = $3", [name, color, labelId]);
+  });
   publish({ workspaceId: label.workspace_id, topics: [`workspace:${label.workspace_id}`] });
-  return getLabel(labelId);
+  return await getLabel(labelId);
 }
 
-export function deleteLabel(userId: string, labelId: string) {
-  const label = getLabel(labelId);
-  requireAdmin(userId, label.workspace_id);
-  const db = getDb();
-  const removed = db.transaction(() => {
-    const count = relabelIssues(label.workspace_id, label.name, null);
-    db.prepare("delete from labels where id = ?").run(labelId);
-    db.prepare(
-      "update automation_rules set enabled = 0 where action = 'add_label' and action_value = ? and project_id in (select id from projects where workspace_id = ?)",
-    ).run(label.name, label.workspace_id);
+export async function deleteLabel(userId: string, labelId: string) {
+  const label = await getLabel(labelId);
+  await requireAdmin(userId, label.workspace_id);
+
+  const removed = await transaction(async () => {
+    const count = await relabelIssues(label.workspace_id, label.name, null);
+    await exec("delete from projectflow.labels where id = $1", [labelId]);
+    await exec(
+      "update projectflow.automation_rules set enabled = false where action = 'add_label' and action_value = $1 and project_id in (select id from projectflow.projects where workspace_id = $2)",
+      [label.name, label.workspace_id],
+    );
     return count;
-  })();
+  });
   publish({ workspaceId: label.workspace_id, topics: [`workspace:${label.workspace_id}`] });
   return { removedFromIssues: removed };
 }

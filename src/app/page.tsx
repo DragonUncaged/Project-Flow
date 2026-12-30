@@ -11,9 +11,9 @@ export const dynamic = "force-dynamic";
  * most recent workspace, or to onboarding when they don't belong to one yet.
  */
 export default async function RootPage() {
-  if (!isSetupComplete()) redirect("/setup");
+  if (!await isSetupComplete()) redirect("/setup");
   const user = await currentUser();
   if (!user) redirect("/login");
-  const slug = latestWorkspaceSlug(user.id);
+  const slug = await latestWorkspaceSlug(user.id);
   redirect(slug ? `/${slug}` : "/onboarding");
 }

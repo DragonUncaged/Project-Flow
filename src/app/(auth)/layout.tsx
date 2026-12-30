@@ -19,7 +19,7 @@ export default async function AuthLayout({
 }: {
   children: React.ReactNode;
 }) {
-  if (!isSetupComplete()) redirect("/setup");
+  if (!await isSetupComplete()) redirect("/setup");
   if (await currentUser()) redirect("/");
 
   return (

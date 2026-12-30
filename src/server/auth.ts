@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 
-import { getDb, newId, now } from "@/server/db";
-import { badRequest, conflict, forbidden, unauthorized } from "@/server/errors";
+import { exec, lock, newId, now, one, transaction } from "@/server/db";
+import { badRequest, forbidden, fromDbError, unauthorized } from "@/server/errors";
 import { toProfile, type UserRow } from "@/server/mappers";
 import { createWorkspace } from "@/server/workspaces";
 import { getSetting, setSetting } from "@/server/settings";
@@ -43,51 +43,50 @@ let dummyHash: string | null = null;
 // ---------------------------------------------------------------------------
 // Sessions: random token in an httpOnly cookie, only its sha256 is stored
 // ---------------------------------------------------------------------------
-const sha256 = (value: string) =>
-  crypto.createHash("sha256").update(value).digest("hex");
+const sha256 = (value: string) => crypto.createHash("sha256").update(value).digest("hex");
 
-export function createSession(userId: string) {
+export async function createSession(userId: string) {
   const token = crypto.randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
-  getDb()
-    .prepare(
-      "insert into sessions (id, user_id, expires_at, created_at) values (?, ?, ?, ?)",
-    )
-    .run(sha256(token), userId, expires.toISOString(), now());
+  await exec(
+    "insert into projectflow.sessions (id, user_id, expires_at, created_at) values ($1, $2, $3, $4)",
+    [sha256(token), userId, expires.toISOString(), now()],
+  );
   return { token, expires };
 }
 
-export function userFromSessionToken(token: string | undefined | null): UserRow | null {
+export async function userFromSessionToken(token: string | undefined | null): Promise<UserRow | null> {
   if (!token) return null;
-  const row = getDb()
-    .prepare(
-      `select u.* , s.expires_at as session_expires_at from sessions s
-       join users u on u.id = s.user_id where s.id = ?`,
-    )
-    .get(sha256(token)) as (UserRow & { session_expires_at: string }) | undefined;
+  const row = await one<UserRow & { session_expires_at: string }>(
+    `select u.* , s.expires_at as session_expires_at from projectflow.sessions s
+       join projectflow.users u on u.id = s.user_id where s.id = $1`,
+    [sha256(token)],
+  );
   if (!row) return null;
   if (row.session_expires_at < now()) {
-    deleteSession(token);
+    await deleteSession(token);
     return null;
   }
   return row;
 }
 
-export function deleteSession(token: string | undefined | null) {
+export async function deleteSession(token: string | undefined | null) {
   if (!token) return;
-  getDb().prepare("delete from sessions where id = ?").run(sha256(token));
+  await exec("delete from projectflow.sessions where id = $1", [sha256(token)]);
 }
 
 // ---------------------------------------------------------------------------
 // Accounts
 // ---------------------------------------------------------------------------
-export function isSetupComplete(): boolean {
-  const row = getDb().prepare("select 1 from users limit 1").get();
+export async function isSetupComplete(): Promise<boolean> {
+  const row = await one("select 1 from projectflow.users limit 1");
   return Boolean(row);
 }
 
 function normalizeEmail(email: unknown) {
-  const clean = String(email ?? "").trim().toLowerCase();
+  const clean = String(email ?? "")
+    .trim()
+    .toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
     throw badRequest("Please enter a valid email address.");
   }
@@ -101,101 +100,99 @@ function checkPassword(password: unknown) {
   return value;
 }
 
-function insertUser(input: {
+async function insertUser(input: {
   email: string;
   password: string;
   fullName: string;
   isInstanceAdmin: boolean;
-}): UserRow {
-  const db = getDb();
-  const id = newId();
+}): Promise<UserRow> {
   const ts = now();
   try {
-    db.prepare(
-      `insert into users (id, email, password_hash, full_name, is_instance_admin, created_at, updated_at)
-       values (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      input.email,
-      hashPassword(input.password),
-      input.fullName || input.email.split("@")[0],
-      input.isInstanceAdmin ? 1 : 0,
-      ts,
-      ts,
+    const user = await one<UserRow>(
+      `insert into projectflow.users (id, email, password_hash, full_name, is_instance_admin, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $6) returning *`,
+      [
+        newId(),
+        input.email,
+        hashPassword(input.password),
+        input.fullName || input.email.split("@")[0],
+        input.isInstanceAdmin,
+        ts,
+      ],
     );
+    return user!;
   } catch (error) {
-    if ((error as { code?: string }).code === "SQLITE_CONSTRAINT_UNIQUE") {
-      throw conflict("An account with that email already exists.");
-    }
-    throw error;
+    fromDbError(error, "An account with that email already exists.");
   }
-  return db.prepare("select * from users where id = ?").get(id) as UserRow;
 }
 
 /**
  * First run: create the instance admin and, optionally, their first
  * workspace. Only works while the database has no users.
  */
-export function completeSetup(input: {
+export async function completeSetup(input: {
   name?: unknown;
   email?: unknown;
   password?: unknown;
   workspaceName?: unknown;
   workspaceSlug?: unknown;
 }) {
-  const db = getDb();
-  return db.transaction(() => {
-    if (isSetupComplete()) throw forbidden("Setup has already been completed.");
-    const user = insertUser({
+  return await transaction(async () => {
+    // Two people finishing setup at the same moment must not both become admin.
+    await lock("setup");
+    if (await isSetupComplete()) throw forbidden("Setup has already been completed.");
+    const user = await insertUser({
       email: normalizeEmail(input.email),
       password: checkPassword(input.password),
-      fullName: String(input.name ?? "").trim().slice(0, 100),
+      fullName: String(input.name ?? "")
+        .trim()
+        .slice(0, 100),
       isInstanceAdmin: true,
     });
-    setSetting("signup_mode", "invite_only");
+    await setSetting("signup_mode", "invite_only");
     let workspaceSlug: string | null = null;
     if (input.workspaceName && String(input.workspaceName).trim()) {
-      const ws = createWorkspace(user.id, input.workspaceName, input.workspaceSlug);
+      const ws = await createWorkspace(user.id, input.workspaceName, input.workspaceSlug);
       workspaceSlug = ws.slug;
     }
     return { user: toProfile(user), workspaceSlug };
-  })();
+  });
 }
 
 export type SignupMode = "open" | "invite_only";
 
-export function signupMode(): SignupMode {
-  return getSetting("signup_mode") === "open" ? "open" : "invite_only";
+export async function signupMode(): Promise<SignupMode> {
+  return (await getSetting("signup_mode")) === "open" ? "open" : "invite_only";
 }
 
-export function register(input: { name?: unknown; email?: unknown; password?: unknown }) {
-  if (!isSetupComplete()) throw forbidden("Finish setup first.");
+export async function register(input: { name?: unknown; email?: unknown; password?: unknown }) {
+  if (!(await isSetupComplete())) throw forbidden("Finish setup first.");
   const email = normalizeEmail(input.email);
-  if (signupMode() === "invite_only") {
-    const invited = getDb()
-      .prepare("select 1 from workspace_invites where email = ? limit 1")
-      .get(email);
+  if ((await signupMode()) === "invite_only") {
+    const invited = await one("select 1 from projectflow.workspace_invites where email = $1 limit 1", [
+      email,
+    ]);
     if (!invited) {
-      throw forbidden(
-        "Sign-up is invite only on this server. Ask a workspace admin to invite this email.",
-      );
+      throw forbidden("Sign-up is invite only on this server. Ask a workspace admin to invite this email.");
     }
   }
-  const user = insertUser({
+  const user = await insertUser({
     email,
     password: checkPassword(input.password),
-    fullName: String(input.name ?? "").trim().slice(0, 100),
+    fullName: String(input.name ?? "")
+      .trim()
+      .slice(0, 100),
     isInstanceAdmin: false,
   });
   return toProfile(user);
 }
 
-export function login(input: { email?: unknown; password?: unknown }): Profile {
-  const email = String(input.email ?? "").trim().toLowerCase();
+export async function login(input: { email?: unknown; password?: unknown }): Promise<Profile> {
+  const email = String(input.email ?? "")
+    .trim()
+    .toLowerCase();
   const password = String(input.password ?? "");
-  const row = getDb().prepare("select * from users where email = ?").get(email) as
-    | UserRow
-    | undefined;
+  const row = await one<UserRow>("select * from projectflow.users where email = $1", [email]);
   if (!row) {
     dummyHash ??= hashPassword("not-a-real-password");
     verifyPassword(password, dummyHash);
@@ -207,9 +204,9 @@ export function login(input: { email?: unknown; password?: unknown }): Profile {
   return toProfile(row);
 }
 
-export function setSignupMode(actor: UserRow, mode: unknown) {
+export async function setSignupMode(actor: UserRow, mode: unknown) {
   if (!actor.is_instance_admin) throw forbidden();
   if (mode !== "open" && mode !== "invite_only") throw badRequest("Unknown sign-up mode.");
-  setSetting("signup_mode", mode);
+  await setSetting("signup_mode", mode);
   return mode as SignupMode;
 }

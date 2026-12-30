@@ -10,10 +10,10 @@ export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ id: string }> };
 
-function userOf(request: NextRequest) {
+async function userOf(request: NextRequest) {
   const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
-  if (bearer) return { user: userFromApiKey(bearer), viaKey: true };
-  return { user: userFromRequest(request), viaKey: false };
+  if (bearer) return { user: await userFromApiKey(bearer), viaKey: true };
+  return { user: await userFromRequest(request), viaKey: false };
 }
 
 function fail(error: unknown) {
@@ -24,10 +24,10 @@ function fail(error: unknown) {
 
 export async function GET(request: NextRequest, { params }: Params) {
   const { id } = await params;
-  const { user } = userOf(request);
+  const { user } = await userOf(request);
   if (!user) return Response.json({ error: "Please sign in." }, { status: 401 });
   try {
-    return Response.json(listAttachments(user.id, id), { headers: { "Cache-Control": "no-store" } });
+    return Response.json(await listAttachments(user.id, id), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return fail(error);
   }
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 /** Multipart upload with a `file` field. */
 export async function POST(request: NextRequest, { params }: Params) {
   const { id } = await params;
-  const { user, viaKey } = userOf(request);
+  const { user, viaKey } = await userOf(request);
   if (!user) return Response.json({ error: "Please sign in." }, { status: 401 });
   if (!viaKey) {
     const origin = request.headers.get("origin");

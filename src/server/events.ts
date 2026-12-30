@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
 
+import { afterCommit } from "@/server/db";
+
 /**
  * In-process live updates. Every change publishes a small "something changed"
  * event; open browsers refetch what they show. Only one Node process runs in
@@ -24,6 +26,7 @@ export function bus(): EventEmitter {
   return globalForEvents.__projectflowBus;
 }
 
+/** Tell open browsers about a change, once it is committed and they can read it. */
 export function publish(event: LiveEvent) {
-  bus().emit("change", event);
+  afterCommit(() => bus().emit("change", event));
 }

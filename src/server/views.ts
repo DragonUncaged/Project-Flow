@@ -1,4 +1,4 @@
-import { getDb, newId, now } from "@/server/db";
+import { exec, json, many, newId, now, one } from "@/server/db";
 import { badRequest, forbidden, notFound } from "@/server/errors";
 import { canAdminister, requireMember } from "@/server/permissions";
 
@@ -26,7 +26,7 @@ export interface SavedView {
   created_at: string;
 }
 
-type Row = Omit<SavedView, "filters" | "shared"> & { filters: string; shared: number };
+type Row = Omit<SavedView, "filters"> & { filters: string };
 
 const toView = (r: Row): SavedView => ({
   ...r,
@@ -37,7 +37,6 @@ const toView = (r: Row): SavedView => ({
       return {};
     }
   })(),
-  shared: Boolean(r.shared),
 });
 
 function cleanFilters(input: unknown): ViewFilters {
@@ -53,38 +52,36 @@ function cleanFilters(input: unknown): ViewFilters {
   };
 }
 
-export function listViews(userId: string, workspaceId: string) {
-  requireMember(userId, workspaceId);
+export async function listViews(userId: string, workspaceId: string) {
+  await requireMember(userId, workspaceId);
   return (
-    getDb()
-      .prepare(
-        "select * from saved_views where workspace_id = ? and (user_id = ? or shared = 1) order by name collate nocase",
-      )
-      .all(workspaceId, userId) as Row[]
+    await many<Row>(
+      "select * from projectflow.saved_views where workspace_id = $1 and (user_id = $2 or shared) order by lower(name), name",
+      [workspaceId, userId],
+    )
   ).map(toView);
 }
 
-export function createView(
+export async function createView(
   userId: string,
   workspaceId: string,
   input: { name?: unknown; filters?: unknown; shared?: unknown },
 ) {
-  requireMember(userId, workspaceId);
+  await requireMember(userId, workspaceId);
   const name = String(input.name ?? "").trim();
   if (name.length < 1 || name.length > 60) throw badRequest("View names are 1 to 60 characters.");
-  const id = newId();
-  getDb()
-    .prepare(
-      "insert into saved_views (id, workspace_id, user_id, name, filters, shared, created_at) values (?, ?, ?, ?, ?, ?, ?)",
-    )
-    .run(id, workspaceId, userId, name, JSON.stringify(cleanFilters(input.filters)), input.shared ? 1 : 0, now());
-  return toView(getDb().prepare("select * from saved_views where id = ?").get(id) as Row);
+  const row = await one<Row>(
+    `insert into projectflow.saved_views (id, workspace_id, user_id, name, filters, shared, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7) returning *`,
+    [newId(), workspaceId, userId, name, json(cleanFilters(input.filters)), Boolean(input.shared), now()],
+  );
+  return toView(row!);
 }
 
-export function deleteView(userId: string, viewId: string) {
-  const row = getDb().prepare("select * from saved_views where id = ?").get(viewId) as Row | undefined;
+export async function deleteView(userId: string, viewId: string) {
+  const row = await one<Row>("select * from projectflow.saved_views where id = $1", [viewId]);
   if (!row) throw notFound();
-  const role = requireMember(userId, row.workspace_id);
+  const role = await requireMember(userId, row.workspace_id);
   if (row.user_id !== userId && !(row.shared && canAdminister(role))) throw forbidden();
-  getDb().prepare("delete from saved_views where id = ?").run(viewId);
+  await exec("delete from projectflow.saved_views where id = $1", [viewId]);
 }
