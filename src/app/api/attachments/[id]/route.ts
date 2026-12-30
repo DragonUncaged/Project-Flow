@@ -10,9 +10,9 @@ export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ id: string }> };
 
-function userOf(request: NextRequest) {
+async function userOf(request: NextRequest) {
   const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
-  return bearer ? userFromApiKey(bearer) : userFromRequest(request);
+  return bearer ? await userFromApiKey(bearer) : await userFromRequest(request);
 }
 
 function fail(error: unknown) {
@@ -23,10 +23,10 @@ function fail(error: unknown) {
 
 export async function GET(request: NextRequest, { params }: Params) {
   const { id } = await params;
-  const user = userOf(request);
+  const user = await userOf(request);
   if (!user) return Response.json({ error: "Please sign in." }, { status: 401 });
   try {
-    const { row, data, inline } = readAttachment(user.id, id);
+    const { row, data, inline } = await readAttachment(user.id, id);
     const name = encodeURIComponent(row.filename);
     return new Response(new Uint8Array(data), {
       headers: {
@@ -44,7 +44,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
 export async function DELETE(request: NextRequest, { params }: Params) {
   const { id } = await params;
-  const user = userOf(request);
+  const user = await userOf(request);
   if (!user) return Response.json({ error: "Please sign in." }, { status: 401 });
   const origin = request.headers.get("origin");
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
@@ -52,7 +52,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
     return Response.json({ error: "Cross-site request blocked." }, { status: 403 });
   }
   try {
-    deleteAttachment(user.id, id);
+    await deleteAttachment(user.id, id);
     return Response.json({ ok: true });
   } catch (error) {
     return fail(error);

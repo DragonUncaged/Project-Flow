@@ -1,16 +1,12 @@
-# ProjectFlow: one container, one volume.
+# ProjectFlow: the app in one container, data in Supabase (or any Postgres).
 #   docker build -t projectflow .
-#   docker run -d -p 3000:3000 -v projectflow-data:/data projectflow
+#   docker run -d -p 3000:3000 --env-file .env -v projectflow-data:/data projectflow
 
 # ---- dependencies
-# better-sqlite3 ships prebuilt binaries for linux x64/arm64. If none fits,
-# install a compiler and build it from source instead.
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund \
-    || (apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
-        && npm ci --no-audit --no-fund --build-from-source=better-sqlite3)
+RUN npm ci --no-audit --no-fund
 
 # ---- build
 FROM node:22-bookworm-slim AS build
@@ -18,7 +14,7 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN DATA_DIR=/tmp/build-data npm run build
+RUN npm run build
 
 # ---- runtime
 FROM node:22-bookworm-slim AS runtime

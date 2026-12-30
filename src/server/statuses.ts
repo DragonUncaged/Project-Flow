@@ -1,4 +1,4 @@
-import { getDb, newId } from "@/server/db";
+import { exec, many, newId, now, one, transaction } from "@/server/db";
 import { badRequest, conflict, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
 import { projectWorkspace, requireProjectAccess } from "@/server/permissions";
@@ -32,52 +32,76 @@ export const DEFAULT_STATUSES: Omit<ProjectStatus, "id" | "project_id">[] = [
 
 export const isClosedCategory = (category: string) => category === "completed" || category === "canceled";
 
-export function seedDefaultStatuses(projectId: string) {
-  const stmt = getDb().prepare(
-    "insert into project_statuses (id, project_id, key, name, category, color, position) values (?, ?, ?, ?, ?, ?, ?)",
+export async function seedDefaultStatuses(projectId: string) {
+  const all = DEFAULT_STATUSES;
+  await exec(
+    `insert into projectflow.project_statuses (id, project_id, key, name, category, color, position)
+     select s.id, $1, s.key, s.name, s.category, s.color, s.position
+     from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::float8[])
+       as s (id, key, name, category, color, position)`,
+    [
+      projectId,
+      all.map(() => newId()),
+      all.map((s) => s.key),
+      all.map((s) => s.name),
+      all.map((s) => s.category),
+      all.map((s) => s.color),
+      all.map((s) => s.position),
+    ],
   );
-  for (const s of DEFAULT_STATUSES) stmt.run(newId(), projectId, s.key, s.name, s.category, s.color, s.position);
 }
 
-export function statusesOf(projectId: string): ProjectStatus[] {
-  return getDb()
-    .prepare("select * from project_statuses where project_id = ? order by position asc, rowid asc")
-    .all(projectId) as ProjectStatus[];
+export async function statusesOf(projectId: string): Promise<ProjectStatus[]> {
+  return await many<ProjectStatus>(
+    "select * from projectflow.project_statuses where project_id = $1 order by position asc, id asc",
+    [projectId],
+  );
 }
 
-export function statusesForWorkspace(workspaceId: string): Record<string, ProjectStatus[]> {
-  const rows = getDb()
-    .prepare(
-      `select s.* from project_statuses s join projects p on p.id = s.project_id
-       where p.workspace_id = ? order by s.position asc, s.rowid asc`,
-    )
-    .all(workspaceId) as ProjectStatus[];
+export async function statusesForWorkspace(workspaceId: string): Promise<Record<string, ProjectStatus[]>> {
+  const rows = await many<ProjectStatus>(
+    `select s.* from projectflow.project_statuses s join projectflow.projects p on p.id = s.project_id
+       where p.workspace_id = $1 order by s.position asc, s.id asc`,
+    [workspaceId],
+  );
   const map: Record<string, ProjectStatus[]> = {};
   for (const row of rows) (map[row.project_id] ??= []).push(row);
   return map;
 }
 
 /** The status row for `key` in a project, or a 400 naming the valid keys. */
-export function requireStatus(projectId: string, key: unknown): ProjectStatus {
-  const row = getDb()
-    .prepare("select * from project_statuses where project_id = ? and key = ?")
-    .get(projectId, String(key ?? "")) as ProjectStatus | undefined;
+export async function requireStatus(projectId: string, key: unknown): Promise<ProjectStatus> {
+  const row = await one<ProjectStatus>(
+    "select * from projectflow.project_statuses where project_id = $1 and key = $2",
+    [projectId, String(key ?? "")],
+  );
   if (!row) {
-    const keys = statusesOf(projectId).map((s) => s.key).join(", ");
+    const keys = (await statusesOf(projectId)).map((s) => s.key).join(", ");
     throw badRequest(`Unknown status. This project uses: ${keys}.`);
   }
   return row;
 }
 
+/**
+ * Hold a project's workflow still until the transaction ends. Changing it
+ * (or numbering a new issue) excludes everyone; "read" only excludes changes.
+ */
+export async function lockProject(projectId: string, mode: "change" | "read" = "change") {
+  await one(
+    `select 1 from projectflow.projects where id = $1 for ${mode === "change" ? "no key update" : "share"}`,
+    [projectId],
+  );
+}
+
 /** Where new issues start: the first unstarted status, else the first one. */
-export function defaultStatusKey(projectId: string): string {
-  const list = statusesOf(projectId);
+export async function defaultStatusKey(projectId: string): Promise<string> {
+  const list = await statusesOf(projectId);
   return (list.find((s) => s.category === "unstarted") ?? list[0])?.key ?? "todo";
 }
 
-export function listStatuses(userId: string, projectId: string) {
-  requireProjectAccess(userId, projectId);
-  return statusesOf(projectId);
+export async function listStatuses(userId: string, projectId: string) {
+  await requireProjectAccess(userId, projectId);
+  return await statusesOf(projectId);
 }
 
 function cleanName(value: unknown) {
@@ -107,55 +131,54 @@ const keyFrom = (name: string) =>
     .replace(/^_+|_+$/g, "")
     .slice(0, 30) || "status";
 
-function touch(projectId: string) {
-  const workspaceId = projectWorkspace(projectId);
+async function touch(projectId: string) {
+  const workspaceId = await projectWorkspace(projectId);
   publish({ workspaceId, topics: [`workspace:${workspaceId}`, `project:${projectId}`] });
 }
 
-export function createStatus(
+export async function createStatus(
   userId: string,
   projectId: string,
   input: { name?: unknown; category?: unknown; color?: unknown },
 ) {
-  requireProjectAccess(userId, projectId, "admin");
+  await requireProjectAccess(userId, projectId, "admin");
   const name = cleanName(input.name);
   const category = cleanCategory(input.category ?? "started");
   let key = keyFrom(name);
-  const existing = new Set(statusesOf(projectId).map((s) => s.key));
+  const list = await statusesOf(projectId);
+  const existing = new Set(list.map((s) => s.key));
   for (let n = 2; existing.has(key); n++) key = `${keyFrom(name).slice(0, 27)}_${n}`;
   // Place it after the last status of the same category, keeping categories grouped.
-  const list = statusesOf(projectId);
   const order = CATEGORIES.indexOf(category);
   const before = list.filter((s) => CATEGORIES.indexOf(s.category) <= order);
   const after = list.filter((s) => CATEGORIES.indexOf(s.category) > order);
   const lo = before.length ? before[before.length - 1].position : 0;
   const hi = after.length ? after[0].position : lo + 2;
   const id = newId();
-  getDb()
-    .prepare(
-      "insert into project_statuses (id, project_id, key, name, category, color, position) values (?, ?, ?, ?, ?, ?, ?)",
-    )
-    .run(id, projectId, key, name, category, cleanColor(input.color, "#3B82F6"), (lo + hi) / 2);
-  touch(projectId);
-  return getDb().prepare("select * from project_statuses where id = ?").get(id) as ProjectStatus;
+  await exec(
+    "insert into projectflow.project_statuses (id, project_id, key, name, category, color, position) values ($1, $2, $3, $4, $5, $6, $7)",
+    [id, projectId, key, name, category, cleanColor(input.color, "#3B82F6"), (lo + hi) / 2],
+  );
+  await touch(projectId);
+  return getStatusRow(id);
 }
 
-function getStatusRow(statusId: string) {
-  const row = getDb().prepare("select * from project_statuses where id = ?").get(statusId) as
-    | ProjectStatus
-    | undefined;
+async function getStatusRow(statusId: string) {
+  const row = await one<ProjectStatus>("select * from projectflow.project_statuses where id = $1", [
+    statusId,
+  ]);
   if (!row) throw notFound();
   return row;
 }
 
 /** Rename, recolour, re-categorise or move a status. Its key never changes. */
-export function updateStatus(
+export async function updateStatus(
   userId: string,
   statusId: string,
   input: { name?: unknown; category?: unknown; color?: unknown; position?: unknown },
 ) {
-  const row = getStatusRow(statusId);
-  requireProjectAccess(userId, row.project_id, "admin");
+  const row = await getStatusRow(statusId);
+  await requireProjectAccess(userId, row.project_id, "admin");
   const next = {
     name: input.name === undefined ? row.name : cleanName(input.name),
     category: input.category === undefined ? row.category : cleanCategory(input.category),
@@ -163,35 +186,36 @@ export function updateStatus(
     position: input.position === undefined ? row.position : Number(input.position),
   };
   if (!Number.isFinite(next.position)) throw badRequest("Invalid position.");
-  getDb()
-    .prepare("update project_statuses set name = ?, category = ?, color = ?, position = ? where id = ?")
-    .run(next.name, next.category, next.color, next.position, statusId);
-  touch(row.project_id);
-  return getStatusRow(statusId);
+  await exec(
+    "update projectflow.project_statuses set name = $1, category = $2, color = $3, position = $4 where id = $5",
+    [next.name, next.category, next.color, next.position, statusId],
+  );
+  await touch(row.project_id);
+  return await getStatusRow(statusId);
 }
 
 /** Delete a status, moving its issues to another status of the same project. */
-export function deleteStatus(userId: string, statusId: string, moveTo: unknown) {
-  const row = getStatusRow(statusId);
-  requireProjectAccess(userId, row.project_id, "admin");
-  const list = statusesOf(row.project_id);
-  if (list.length <= 1) throw conflict("A project needs at least one status.");
-  const target = requireStatus(row.project_id, moveTo);
-  if (target.id === row.id) throw badRequest("Pick a different status to move its issues to.");
-  const db = getDb();
-  db.transaction(() => {
-    const now = new Date().toISOString();
-    db.prepare(
-      `update issues set status = ?, updated_at = ?,
-         completed_at = case when ? then coalesce(completed_at, ?) else null end
-       where project_id = ? and status = ?`,
-    ).run(target.key, now, isClosedCategory(target.category) ? 1 : 0, now, row.project_id, row.key);
-    db.prepare("update automation_rules set enabled = 0 where project_id = ? and (trigger_value = ? or action_value = ?)").run(
-      row.project_id,
-      row.key,
-      row.key,
+export async function deleteStatus(userId: string, statusId: string, moveTo: unknown) {
+  const row = await getStatusRow(statusId);
+  await requireProjectAccess(userId, row.project_id, "admin");
+  await transaction(async () => {
+    // Issues can't be created in, or moved to, this status while it goes away.
+    await lockProject(row.project_id);
+    const list = await statusesOf(row.project_id);
+    if (list.length <= 1) throw conflict("A project needs at least one status.");
+    const target = await requireStatus(row.project_id, moveTo);
+    if (target.id === row.id) throw badRequest("Pick a different status to move its issues to.");
+    await exec(
+      `update projectflow.issues set status = $1, updated_at = $2,
+         completed_at = case when $3 then coalesce(completed_at, $2) else null end
+       where project_id = $4 and status = $5`,
+      [target.key, now(), isClosedCategory(target.category), row.project_id, row.key],
     );
-    db.prepare("delete from project_statuses where id = ?").run(statusId);
-  })();
-  touch(row.project_id);
+    await exec(
+      "update projectflow.automation_rules set enabled = false where project_id = $1 and (trigger_value = $2 or action_value = $2)",
+      [row.project_id, row.key],
+    );
+    await exec("delete from projectflow.project_statuses where id = $1", [statusId]);
+  });
+  await touch(row.project_id);
 }

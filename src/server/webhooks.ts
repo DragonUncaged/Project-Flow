@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-import { getDb, newId, now } from "@/server/db";
+import { afterCommit, exec, many, newId, now, one } from "@/server/db";
 import { badRequest, notFound } from "@/server/errors";
 import { requireAdmin } from "@/server/permissions";
 
@@ -18,7 +18,7 @@ export interface WebhookRow {
   url: string;
   kind: WebhookKind;
   secret: string;
-  active: number;
+  active: boolean;
   created_by: string;
   created_at: string;
   last_status: string | null;
@@ -38,43 +38,44 @@ function cleanUrl(value: unknown) {
   return url.toString();
 }
 
-export function listWebhooks(userId: string, workspaceId: string) {
-  requireAdmin(userId, workspaceId);
-  const rows = getDb()
-    .prepare("select * from webhooks where workspace_id = ? order by created_at desc")
-    .all(workspaceId) as WebhookRow[];
+export async function listWebhooks(userId: string, workspaceId: string) {
+  await requireAdmin(userId, workspaceId);
+  const rows = await many<WebhookRow>(
+    "select * from projectflow.webhooks where workspace_id = $1 order by created_at desc",
+    [workspaceId],
+  );
   // The secret is shown once, when the webhook is created.
   return rows.map(({ secret: _s, ...row }) => {
     void _s;
-    return { ...row, active: Boolean(row.active) };
+    return row;
   });
 }
 
-export function createWebhook(
+export async function createWebhook(
   userId: string,
   workspaceId: string,
   input: { url?: unknown; kind?: unknown },
 ) {
-  requireAdmin(userId, workspaceId);
+  await requireAdmin(userId, workspaceId);
   const kind = (input.kind ?? "json") as WebhookKind;
   if (kind !== "json" && kind !== "ntfy") throw badRequest("Pick json or ntfy.");
   const id = newId();
   const secret = crypto.randomBytes(24).toString("base64url");
-  getDb()
-    .prepare(
-      "insert into webhooks (id, workspace_id, url, kind, secret, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?)",
-    )
-    .run(id, workspaceId, cleanUrl(input.url), kind, secret, userId, now());
+  await exec(
+    "insert into projectflow.webhooks (id, workspace_id, url, kind, secret, created_by, created_at) values ($1, $2, $3, $4, $5, $6, $7)",
+    [id, workspaceId, cleanUrl(input.url), kind, secret, userId, now()],
+  );
   return { id, secret };
 }
 
-export function deleteWebhook(userId: string, webhookId: string) {
-  const row = getDb().prepare("select workspace_id from webhooks where id = ?").get(webhookId) as
-    | { workspace_id: string }
-    | undefined;
+export async function deleteWebhook(userId: string, webhookId: string) {
+  const row = await one<{ workspace_id: string }>(
+    "select workspace_id from projectflow.webhooks where id = $1",
+    [webhookId],
+  );
   if (!row) throw notFound();
-  requireAdmin(userId, row.workspace_id);
-  getDb().prepare("delete from webhooks where id = ?").run(webhookId);
+  await requireAdmin(userId, row.workspace_id);
+  await exec("delete from projectflow.webhooks where id = $1", [webhookId]);
 }
 
 export interface WebhookEvent {
@@ -86,12 +87,15 @@ export interface WebhookEvent {
 }
 
 /** Fire and forget: deliveries never slow down or fail the request. */
-export function emitWebhook(event: WebhookEvent) {
-  const hooks = getDb()
-    .prepare("select * from webhooks where workspace_id = ? and active = 1")
-    .all(event.workspaceId) as WebhookRow[];
+export async function emitWebhook(event: WebhookEvent) {
+  const hooks = await many<WebhookRow>(
+    "select * from projectflow.webhooks where workspace_id = $1 and active",
+    [event.workspaceId],
+  );
   if (hooks.length === 0 || process.env.NODE_ENV === "test") return;
-  for (const hook of hooks) void deliver(hook, event);
+  afterCommit(() => {
+    for (const hook of hooks) void deliver(hook, event);
+  });
 }
 
 export function webhookPayload(event: WebhookEvent) {
@@ -131,9 +135,10 @@ async function deliver(hook: WebhookRow, event: WebhookEvent) {
     status = `error: ${(error as Error).message}`.slice(0, 200);
   }
   try {
-    getDb()
-      .prepare("update webhooks set last_status = ? where id = ?")
-      .run(`${now()} ${status}`, hook.id);
+    await exec("update projectflow.webhooks set last_status = $1 where id = $2", [
+      `${now()} ${status}`,
+      hook.id,
+    ]);
   } catch {
     // the webhook may have been deleted meanwhile
   }

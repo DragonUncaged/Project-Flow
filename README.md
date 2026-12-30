@@ -4,12 +4,12 @@
 
 **A fast, keyboard-first project management tool — think Linear × Jira.**
 
-Self-hosted in **one Docker container** with **one data volume**: Next.js 16,
-TypeScript, Tailwind v4, shadcn/ui and an embedded SQLite database.
+The app runs in **one Docker container** and keeps its data in **Supabase** (or any
+Postgres): Next.js 16, TypeScript, Tailwind v4 and shadcn/ui.
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-embedded-003B57?logo=sqlite&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres-3FCF8E?logo=supabase&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-one%20container-2496ED?logo=docker&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-06B6D4?logo=tailwindcss&logoColor=white)
 
@@ -21,25 +21,39 @@ TypeScript, Tailwind v4, shadcn/ui and an embedded SQLite database.
 
 ## Run it
 
-```bash
-docker build -t projectflow .
-docker run -d --name projectflow -p 3000:3000 -v projectflow-data:/data projectflow
-```
+1. In [Supabase](https://supabase.com/dashboard), open your project, click
+   **Connect** and copy the **Session pooler** connection string (port 5432). The
+   direct connection needs IPv6, which Docker usually lacks.
+2. Put it in `.env` with your database password filled in. Percent-encode special
+   characters in the password (`#` is `%23`, `@` is `%40`, `/` is `%2F`):
 
-Or `docker compose up -d`. Open http://localhost:3000: the first visit shows a
-setup page that creates the **server admin** account and your first workspace.
+   ```bash
+   cp .env.example .env      # then edit DATABASE_URL
+   ```
+
+3. Start it:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+The tables are created on first start, in their own `projectflow` schema. Nothing
+else in the Supabase project is touched, and Supabase's public Data API can't reach
+them. For the best speed, run the container in or near the project's region.
+
+Open http://localhost:3000: the first visit shows a setup page that creates the **server admin** account and your first workspace.
 After that, sign-up is invite only (the admin can open it under
 **Settings → Server**).
 
-Everything lives in the `/data` volume: the database (`projectflow.db`),
-attachments (`uploads/`) and nightly backups (`backups/`, newest 7 kept;
-attachments are not in the database backup, so back up the whole volume). No other services, no env vars
-required.
+The `/data` volume holds attachments (`uploads/`) and nightly database backups
+(`backups/`, newest 7 kept). Attachments are not in the database backup, so back up
+the volume too.
 
 | Task | How |
 | --- | --- |
-| Back up now | Settings → Server → **Download backup**, or copy `/data/backups/*.db` |
-| Restore | Stop the container, put a backup in the volume as `projectflow.db`, start it |
+| Back up now | Settings → Server → **Download backup**, or copy `/data/backups/*.json.gz` |
+| Restore | Point `DATABASE_URL` at an empty database, set `RESTORE_FROM=/data/backups/<file>` and start. It never writes to a database that already has users |
+| Verify the database's certificate | Download it from Supabase (Database settings → SSL configuration) and set `DATABASE_CA_CERT` to its path. Without it, connections are encrypted but the server's identity isn't checked |
 | Upgrade | Pull or rebuild the image and restart; pending migrations run on start, after an automatic backup |
 | HTTPS | Put any reverse proxy (Caddy, nginx, Traefik) in front of port 3000 |
 | Health check | `GET /api/health` (used by the image's `HEALTHCHECK`) |
@@ -127,7 +141,7 @@ host folder instead of a named volume, make it writable by UID 1000
 | Client state | **Zustand** |
 | Drag & drop | **dnd-kit** |
 | Charts | **Recharts** |
-| Database | **SQLite** via better-sqlite3 (WAL mode), file in `DATA_DIR` |
+| Database | **Supabase** Postgres through `pg`, in the `projectflow` schema |
 | API & auth | Next.js route handlers under `/api`, built-in sessions |
 | Live updates | Server-Sent Events (`/api/events`) |
 | Hosting | **Docker**, one container (`output: "standalone"`) |
@@ -138,10 +152,12 @@ host folder instead of a named volume, make it writable by UID 1000
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000, database in ./data
+DATABASE_URL=postgresql://localhost:5432/projectflow npm run dev   # http://localhost:3000
 ```
 
-The first visit opens `/setup`. Delete `./data` to start over.
+Use a local Postgres 14 or later (`createdb projectflow`), not your live Supabase
+project: the server applies new migrations when it starts. The first visit opens
+`/setup`.
 
 ---
 
@@ -153,7 +169,7 @@ The first visit opens `/setup`. Delete `./data` to start over.
 | `npm run build` | production build |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | typecheck |
-| `npm test` | server tests (permissions, accounts, issues) |
+| `npm test` | server tests on an in-process Postgres; set `TEST_DATABASE_URL` to use a real one (its data is deleted) |
 
 ---
 
@@ -201,13 +217,17 @@ signing secret>`; ntfy webhooks post a one-line message to the topic URL.
 - **Permissions** live in `src/server/permissions.ts`; every function in
   `src/server/workspaces.ts` and `src/server/issues.ts` checks them before it
   reads or writes. Non-members get a 404, viewers can't write, only owners and
-  admins manage people, and the owner can't be demoted or removed. These are
-  the rules the old Postgres row-level-security policies enforced, with tests in
-  `tests/server.test.ts`.
+  admins manage people, and the owner can't be demoted or removed. Tests are in
+  `tests/server.test.ts` and `tests/private.test.ts`.
 - **Locked columns.** Updates only touch an allow-list of fields, so an issue's
   reporter, number or project can't be rewritten through the API.
 - **Schema & migrations** are in `src/server/schema.ts`, applied on start
-  (`src/instrumentation.ts`) and tracked with SQLite's `user_version`.
+  (`src/instrumentation.ts`) and tracked in `projectflow.schema_migrations`.
+- **Database access** goes through `src/server/db.ts`. The app signs in as the
+  database owner and does its own permission checks, so row-level security isn't
+  used. Every query and check is async; ESLint fails on one that isn't awaited.
+- **Transactions.** Changes that belong together commit together, and live updates
+  and webhooks go out only after the commit.
 - **Live updates.** Each change publishes topic names (`project:<id>`,
   `issue:<id>`, …) on an in-process event bus; `/api/events` forwards them only
   to members of that workspace, and the browser refetches through the normal
@@ -237,5 +257,5 @@ tests/                              server tests (vitest)
 
 
 <div align="center">
-Built with Next.js 16 &amp; SQLite.
+Built with Next.js 16 &amp; Supabase.
 </div>

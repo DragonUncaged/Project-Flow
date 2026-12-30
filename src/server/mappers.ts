@@ -1,10 +1,4 @@
-import type {
-  Activity,
-  Comment,
-  Issue,
-  Profile,
-  TimeEntry,
-} from "@/lib/database.types";
+import type { Activity, Issue, Profile, TimeEntry } from "@/lib/database.types";
 
 export interface UserRow {
   id: string;
@@ -12,7 +6,7 @@ export interface UserRow {
   password_hash: string;
   full_name: string;
   avatar_url: string | null;
-  is_instance_admin: number;
+  is_instance_admin: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -40,10 +34,6 @@ export function toIssue(row: IssueRow): Issue {
     labels = [];
   }
   return { ...row, labels };
-}
-
-export function toComment(row: Omit<Comment, "edited"> & { edited: number }): Comment {
-  return { ...row, edited: Boolean(row.edited) };
 }
 
 export function toActivity(row: Omit<Activity, "details"> & { details: string }): Activity {

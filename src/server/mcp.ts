@@ -3,7 +3,7 @@
  * so AI assistants can read and update issues with a personal API key. It
  * calls the same permission-checked services as the web app.
  */
-import { getDb } from "@/server/db";
+import { many, one } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import * as issues from "@/server/issues";
 import type { UserRow } from "@/server/mappers";
@@ -18,56 +18,64 @@ interface Tool {
   name: string;
   description: string;
   inputSchema: Json;
-  run: (user: UserRow, args: Json) => unknown;
+  run: (user: UserRow, args: Json) => Promise<unknown>;
 }
 
 const str = (description: string) => ({ type: "string", description });
 
-function workspaceIdFrom(user: UserRow, value: unknown): string {
+async function workspaceIdFrom(user: UserRow, value: unknown): Promise<string> {
   const text = String(value ?? "");
-  const row = getDb()
-    .prepare(
-      `select w.id from workspaces w join workspace_members m on m.workspace_id = w.id
-       where m.user_id = ? and (w.id = ? or w.slug = ?)`,
-    )
-    .get(user.id, text, text) as { id: string } | undefined;
+  const row = await one<{ id: string }>(
+    `select w.id from projectflow.workspaces w join projectflow.workspace_members m on m.workspace_id = w.id
+       where m.user_id = $1 and (w.id = $2 or w.slug = $3)`,
+    [user.id, text, text],
+  );
   if (!row) throw new HttpError(404, "Workspace not found. Use list_workspaces to see the ones you can use.");
   return row.id;
 }
 
-function projectIdFrom(user: UserRow, workspace: unknown, project: unknown): string {
+async function projectIdFrom(user: UserRow, workspace: unknown, project: unknown): Promise<string> {
   const text = String(project ?? "");
-  const byId = getDb().prepare("select id from projects where id = ?").get(text) as { id: string } | undefined;
+  const byId = await one<{ id: string }>("select id from projectflow.projects where id = $1", [text]);
   if (byId) {
-    requireProjectAccess(user.id, byId.id);
+    await requireProjectAccess(user.id, byId.id);
     return byId.id;
   }
-  const workspaceId = workspaceIdFrom(user, workspace);
-  const byKey = getDb()
-    .prepare("select id from projects where workspace_id = ? and key = ?")
-    .get(workspaceId, text.toUpperCase()) as { id: string } | undefined;
+  const workspaceId = await workspaceIdFrom(user, workspace);
+  const byKey = await one<{ id: string }>(
+    "select id from projectflow.projects where workspace_id = $1 and key = $2",
+    [workspaceId, text.toUpperCase()],
+  );
   if (!byKey) throw new HttpError(404, "Project not found. Use list_projects.");
-  requireProjectAccess(user.id, byKey.id);
+  await requireProjectAccess(user.id, byKey.id);
   return byKey.id;
 }
 
 /** Accept an issue id or a key like MA-12 (with workspace). */
-function issueIdFrom(user: UserRow, workspace: unknown, issue: unknown): string {
+async function issueIdFrom(user: UserRow, workspace: unknown, issue: unknown): Promise<string> {
   const text = String(issue ?? "");
   const key = text.match(/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/);
   if (!key) return text;
-  const workspaceId = workspaceIdFrom(user, workspace);
-  const row = getDb()
-    .prepare(
-      `select i.id from issues i join projects p on p.id = i.project_id
-       where p.workspace_id = ? and p.key = ? and i.number = ?`,
-    )
-    .get(workspaceId, key[1].toUpperCase(), Number(key[2])) as { id: string } | undefined;
+  const workspaceId = await workspaceIdFrom(user, workspace);
+  const row = await one<{ id: string }>(
+    `select i.id from projectflow.issues i join projectflow.projects p on p.id = i.project_id
+       where p.workspace_id = $1 and p.key = $2 and i.number = $3`,
+    [workspaceId, key[1].toUpperCase(), Number(key[2])],
+  );
   if (!row) throw new HttpError(404, `No issue ${text.toUpperCase()}.`);
   return row.id;
 }
 
-function brief(issue: {
+/** Project keys by id, for building issue keys like MA-12. */
+async function projectKeys(ids: string[]) {
+  const rows = await many<{ id: string; key: string }>(
+    "select id, key from projectflow.projects where id = any($1::text[])",
+    [[...new Set(ids)]],
+  );
+  return new Map(rows.map((r) => [r.id, r.key]));
+}
+
+interface BriefIssue {
   id: string;
   number: number;
   title: string;
@@ -77,20 +85,23 @@ function brief(issue: {
   due_date: string | null;
   assignee?: { full_name: string } | null;
   project_id: string;
-}) {
-  const key = (getDb().prepare("select key from projects where id = ?").get(issue.project_id) as { key: string })
-    .key;
-  return {
+}
+
+async function briefs(list: BriefIssue[]) {
+  const keys = await projectKeys(list.map((i) => i.project_id));
+  return list.map((issue) => ({
     id: issue.id,
-    key: `${key}-${issue.number}`,
+    key: `${keys.get(issue.project_id)}-${issue.number}`,
     title: issue.title,
     status: issue.status,
     priority: issue.priority,
     assignee: issue.assignee?.full_name ?? null,
     labels: issue.labels,
     due_date: issue.due_date,
-  };
+  }));
 }
+
+const brief = async (issue: BriefIssue) => (await briefs([issue]))[0];
 
 const TOOLS: Tool[] = [
   {
@@ -98,12 +109,11 @@ const TOOLS: Tool[] = [
     description: "List the workspaces you belong to, with your role in each.",
     inputSchema: { type: "object", properties: {} },
     run: (user) =>
-      getDb()
-        .prepare(
-          `select w.id, w.name, w.slug, m.role from workspaces w join workspace_members m on m.workspace_id = w.id
-           where m.user_id = ? order by w.name`,
-        )
-        .all(user.id),
+      many(
+        `select w.id, w.name, w.slug, m.role from projectflow.workspaces w join projectflow.workspace_members m on m.workspace_id = w.id
+           where m.user_id = $1 order by w.name`,
+        [user.id],
+      ),
   },
   {
     name: "list_projects",
@@ -113,18 +123,21 @@ const TOOLS: Tool[] = [
       properties: { workspace: str("Workspace id or slug") },
       required: ["workspace"],
     },
-    run: (user, args) => {
-      const workspaceId = workspaceIdFrom(user, args.workspace);
-      const statuses = statusesForWorkspace(workspaceId);
-      const visible = visibleProjectIds(user.id, workspaceId);
+    run: async (user, args) => {
+      const workspaceId = await workspaceIdFrom(user, args.workspace);
+      const statuses = await statusesForWorkspace(workspaceId);
+      const visible = await visibleProjectIds(user.id, workspaceId);
       return (
-        getDb()
-          .prepare("select id, key, name, description from projects where workspace_id = ? and status = 'active' order by name")
-          .all(workspaceId) as { id: string }[]
-      ).filter((p) => visible.has(p.id)).map((p) => ({
-        ...p,
-        statuses: (statuses[p.id] ?? []).map((s) => ({ key: s.key, name: s.name, category: s.category })),
-      }));
+        await many<{ id: string }>(
+          "select id, key, name, description from projectflow.projects where workspace_id = $1 and status = 'active' order by name",
+          [workspaceId],
+        )
+      )
+        .filter((p) => visible.has(p.id))
+        .map((p) => ({
+          ...p,
+          statuses: (statuses[p.id] ?? []).map((s) => ({ key: s.key, name: s.name, category: s.category })),
+        }));
     },
   },
   {
@@ -141,15 +154,15 @@ const TOOLS: Tool[] = [
       },
       required: ["project"],
     },
-    run: (user, args) => {
-      const projectId = projectIdFrom(user, args.workspace, args.project);
-      let list = issues.listProjectIssues(user.id, projectId);
+    run: async (user, args) => {
+      const projectId = await projectIdFrom(user, args.workspace, args.project);
+      let list = await issues.listProjectIssues(user.id, projectId);
       if (args.status) list = list.filter((i) => i.status === args.status);
       if (args.assignee_email) {
         const email = String(args.assignee_email).toLowerCase();
         list = list.filter((i) => i.assignee?.email.toLowerCase() === email);
       }
-      return list.slice(0, Math.min(Number(args.limit ?? 50), 200)).map(brief);
+      return briefs(list.slice(0, Math.min(Number(args.limit ?? 50), 200)));
     },
   },
   {
@@ -160,11 +173,10 @@ const TOOLS: Tool[] = [
       properties: { workspace: str("Workspace id or slug") },
       required: ["workspace"],
     },
-    run: (user, args) =>
-      issues
-        .listWorkspaceIssues(user.id, workspaceIdFrom(user, args.workspace))
-        .filter((i) => i.assignee_id === user.id && !i.completed_at)
-        .map(brief),
+    run: async (user, args) => {
+      const list = await issues.listWorkspaceIssues(user.id, await workspaceIdFrom(user, args.workspace));
+      return briefs(list.filter((i) => i.assignee_id === user.id && !i.completed_at));
+    },
   },
   {
     name: "search_issues",
@@ -174,8 +186,14 @@ const TOOLS: Tool[] = [
       properties: { workspace: str("Workspace id or slug"), query: str("Search words") },
       required: ["workspace", "query"],
     },
-    run: (user, args) =>
-      issues.searchIssues(user.id, workspaceIdFrom(user, args.workspace), String(args.query ?? "")).map((r) => ({
+    run: async (user, args) =>
+      (
+        await issues.searchIssues(
+          user.id,
+          await workspaceIdFrom(user, args.workspace),
+          String(args.query ?? ""),
+        )
+      ).map((r) => ({
         id: r.id,
         key: `${r.project.key}-${r.number}`,
         title: r.title,
@@ -193,15 +211,15 @@ const TOOLS: Tool[] = [
       },
       required: ["issue"],
     },
-    run: (user, args) => {
-      const id = issueIdFrom(user, args.workspace, args.issue);
-      const issue = issues.getIssueDetail(user.id, id);
+    run: async (user, args) => {
+      const id = await issueIdFrom(user, args.workspace, args.issue);
+      const issue = await issues.getIssueDetail(user.id, id);
       return {
-        ...brief(issue),
+        ...(await brief(issue)),
         description: issue.description,
         reporter: issue.reporter?.full_name ?? null,
         created_at: issue.created_at,
-        comments: issues.listComments(user.id, id).map((c) => ({
+        comments: (await issues.listComments(user.id, id)).map((c) => ({
           author: c.author?.full_name ?? null,
           body: c.body,
           created_at: c.created_at,
@@ -226,11 +244,13 @@ const TOOLS: Tool[] = [
       },
       required: ["project", "title"],
     },
-    run: (user, args) => {
-      const projectId = projectIdFrom(user, args.workspace, args.project);
-      const assigneeId = args.assignee_email ? memberId(projectWorkspace(projectId), args.assignee_email) : null;
-      return brief(
-        issues.createIssue(user.id, projectId, {
+    run: async (user, args) => {
+      const projectId = await projectIdFrom(user, args.workspace, args.project);
+      const assigneeId = args.assignee_email
+        ? await memberId(await projectWorkspace(projectId), args.assignee_email)
+        : null;
+      return await brief(
+        await issues.createIssue(user.id, projectId, {
           title: args.title,
           description: args.description ?? "",
           status: args.status,
@@ -259,18 +279,18 @@ const TOOLS: Tool[] = [
       },
       required: ["issue"],
     },
-    run: (user, args) => {
-      const id = issueIdFrom(user, args.workspace, args.issue);
+    run: async (user, args) => {
+      const id = await issueIdFrom(user, args.workspace, args.issue);
       const patch: Json = {};
       for (const k of ["title", "description", "status", "priority", "labels", "due_date"]) {
         if (args[k] !== undefined) patch[k] = args[k];
       }
       if (args.assignee_email !== undefined) {
         patch.assignee_id = args.assignee_email
-          ? memberId(issueWorkspaceId(id), args.assignee_email)
+          ? await memberId(await issueWorkspaceId(id), args.assignee_email)
           : null;
       }
-      return brief(issues.updateIssue(user.id, id, patch));
+      return await brief(await issues.updateIssue(user.id, id, patch));
     },
   },
   {
@@ -285,28 +305,28 @@ const TOOLS: Tool[] = [
       },
       required: ["issue", "body"],
     },
-    run: (user, args) => {
-      issues.addComment(user.id, issueIdFrom(user, args.workspace, args.issue), args.body);
+    run: async (user, args) => {
+      await issues.addComment(user.id, await issueIdFrom(user, args.workspace, args.issue), args.body);
       return { ok: true };
     },
   },
 ];
 
-function issueWorkspaceId(issueId: string) {
-  const row = getDb()
-    .prepare("select p.workspace_id from issues i join projects p on p.id = i.project_id where i.id = ?")
-    .get(issueId) as { workspace_id: string } | undefined;
+async function issueWorkspaceId(issueId: string) {
+  const row = await one<{ workspace_id: string }>(
+    "select p.workspace_id from projectflow.issues i join projectflow.projects p on p.id = i.project_id where i.id = $1",
+    [issueId],
+  );
   if (!row) throw new HttpError(404, "Issue not found.");
   return row.workspace_id;
 }
 
-function memberId(workspaceId: string, email: unknown) {
-  const row = getDb()
-    .prepare(
-      `select u.id from users u join workspace_members m on m.user_id = u.id
-       where m.workspace_id = ? and u.email = ?`,
-    )
-    .get(workspaceId, String(email).trim().toLowerCase()) as { id: string } | undefined;
+async function memberId(workspaceId: string, email: unknown) {
+  const row = await one<{ id: string }>(
+    `select u.id from projectflow.users u join projectflow.workspace_members m on m.user_id = u.id
+       where m.workspace_id = $1 and u.email = $2`,
+    [workspaceId, String(email).trim().toLowerCase()],
+  );
   if (!row) throw new HttpError(400, `${email} isn't a member of this workspace.`);
   return row.id;
 }
@@ -327,7 +347,7 @@ function rpcError(id: RpcRequest["id"], code: number, message: string) {
 }
 
 /** Handle one JSON-RPC message; returns null for notifications. */
-export function handleRpc(user: UserRow, message: RpcRequest) {
+export async function handleRpc(user: UserRow, message: RpcRequest) {
   const isNotification = message.id === undefined;
   const method = message.method ?? "";
   try {
@@ -353,7 +373,7 @@ export function handleRpc(user: UserRow, message: RpcRequest) {
         const tool = TOOLS.find((t) => t.name === name);
         if (!tool) return rpcError(message.id, -32602, `Unknown tool: ${name}`);
         try {
-          const output = tool.run(user, (message.params?.arguments as Json) ?? {});
+          const output = await tool.run(user, (message.params?.arguments as Json) ?? {});
           return result(message.id, {
             content: [{ type: "text", text: JSON.stringify(output, null, 2) }],
           });

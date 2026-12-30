@@ -1,5 +1,7 @@
-# The simplest way to run ProjectFlow: `docker compose up -d`, then open
-# http://localhost:3000 and create the admin account.
+# Runs ProjectFlow in Docker with its data in Supabase:
+#   1. cp .env.example .env, and set DATABASE_URL in it
+#   2. docker compose up -d
+#   3. open http://localhost:3000 and create the admin account
 services:
   projectflow:
     build: .
@@ -7,10 +9,10 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - projectflow-data:/data
+      - projectflow-data:/data   # attachments and nightly backups
     env_file:
       - path: .env
-        required: false
+        required: true
     restart: unless-stopped
 
 volumes:

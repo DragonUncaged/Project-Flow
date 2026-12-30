@@ -43,15 +43,15 @@ function route(method: Method, path: string, handler: Handler, opts?: { public?:
 const ok = { ok: true };
 
 // --- Health & first run ---------------------------------------------------
-route("GET", "health", () => ({ ok: true, setup: auth.isSetupComplete() }), { public: true });
+route("GET", "health", async () => ({ ok: true, setup: await auth.isSetupComplete() }), { public: true });
 
 route(
   "POST",
   "setup",
-  ({ request, body }) => {
-    const result = auth.completeSetup(body);
+  async ({ request, body }) => {
+    const result = await auth.completeSetup(body);
     const response = NextResponse.json(result);
-    setSessionCookie(request, response, auth.createSession(result.user.id));
+    setSessionCookie(request, response, await auth.createSession(result.user.id));
     return response;
   },
   { public: true },
@@ -61,10 +61,10 @@ route(
 route(
   "POST",
   "auth/login",
-  ({ request, body }) => {
-    const profile = auth.login(body);
+  async ({ request, body }) => {
+    const profile = await auth.login(body);
     const response = NextResponse.json({ user: profile });
-    setSessionCookie(request, response, auth.createSession(profile.id));
+    setSessionCookie(request, response, await auth.createSession(profile.id));
     return response;
   },
   { public: true },
@@ -73,10 +73,10 @@ route(
 route(
   "POST",
   "auth/register",
-  ({ request, body }) => {
-    const profile = auth.register(body);
+  async ({ request, body }) => {
+    const profile = await auth.register(body);
     const response = NextResponse.json({ user: profile });
-    setSessionCookie(request, response, auth.createSession(profile.id));
+    setSessionCookie(request, response, await auth.createSession(profile.id));
     return response;
   },
   { public: true },
@@ -85,8 +85,8 @@ route(
 route(
   "POST",
   "auth/logout",
-  ({ request }) => {
-    auth.deleteSession(request.cookies.get(auth.SESSION_COOKIE)?.value);
+  async ({ request }) => {
+    await auth.deleteSession(request.cookies.get(auth.SESSION_COOKIE)?.value);
     const response = NextResponse.json(ok);
     clearSessionCookie(response);
     return response;
@@ -100,36 +100,34 @@ route("GET", "invites/:id/preview", ({ params }) => workspaces.invitePreview(par
   public: true,
 });
 route("POST", "invites/:id/accept", ({ user, params }) => workspaces.acceptInvite(user, params.id));
-route("DELETE", "invites/:id", ({ user, params }) => {
-  workspaces.revokeInvite(user, params.id);
+route("DELETE", "invites/:id", async ({ user, params }) => {
+  await workspaces.revokeInvite(user, params.id);
   return ok;
 });
 
 // --- Workspaces -------------------------------------------------------------
-route("POST", "workspaces", ({ user, body }) =>
-  workspaces.createWorkspace(user.id, body.name, body.slug),
-);
+route("POST", "workspaces", ({ user, body }) => workspaces.createWorkspace(user.id, body.name, body.slug));
 route("PATCH", "workspaces/:id", ({ user, params, body }) =>
   workspaces.renameWorkspace(user.id, params.id, body.name),
 );
-route("DELETE", "workspaces/:id", ({ user, params }) => {
-  workspaces.deleteWorkspace(user.id, params.id);
+route("DELETE", "workspaces/:id", async ({ user, params }) => {
+  await workspaces.deleteWorkspace(user.id, params.id);
   return ok;
 });
-route("POST", "workspaces/:id/leave", ({ user, params }) => {
-  workspaces.leaveWorkspace(user.id, params.id);
+route("POST", "workspaces/:id/leave", async ({ user, params }) => {
+  await workspaces.leaveWorkspace(user.id, params.id);
   return ok;
 });
-route("GET", "workspaces/:id/invites", ({ user, params }) =>
-  workspaces.listInvites(user.id, params.id),
-);
+route("GET", "workspaces/:id/invites", ({ user, params }) => workspaces.listInvites(user.id, params.id));
 route("POST", "workspaces/:id/invites", ({ user, params, body }) =>
   workspaces.createInvite(user.id, params.id, body),
 );
 route("POST", "workspaces/:id/projects", ({ user, params, body }) =>
   workspaces.createProject(user.id, params.id, body),
 );
-route("PATCH", "projects/:id", ({ user, params, body }) => workspaces.updateProject(user.id, params.id, body));
+route("PATCH", "projects/:id", ({ user, params, body }) =>
+  workspaces.updateProject(user.id, params.id, body),
+);
 route("GET", "projects/:id/members", ({ user, params }) => workspaces.listProjectMembers(user.id, params.id));
 route("POST", "projects/:id/members", ({ user, params, body }) =>
   workspaces.addProjectMember(user.id, params.id, body),
@@ -138,12 +136,12 @@ route("DELETE", "projects/:id/members/:userId", ({ user, params }) =>
   workspaces.removeProjectMember(user.id, params.id, params.userId),
 );
 route("GET", "workspaces/:id/labels", ({ user, params }) => labels.listLabels(user.id, params.id));
-route("POST", "workspaces/:id/labels", ({ user, params, body }) => labels.createLabel(user.id, params.id, body));
+route("POST", "workspaces/:id/labels", ({ user, params, body }) =>
+  labels.createLabel(user.id, params.id, body),
+);
 route("PATCH", "labels/:id", ({ user, params, body }) => labels.updateLabel(user.id, params.id, body));
 route("DELETE", "labels/:id", ({ user, params }) => labels.deleteLabel(user.id, params.id));
-route("GET", "workspaces/:id/issues", ({ user, params }) =>
-  issues.listWorkspaceIssues(user.id, params.id),
-);
+route("GET", "workspaces/:id/issues", ({ user, params }) => issues.listWorkspaceIssues(user.id, params.id));
 route("GET", "workspaces/:id/activities", ({ user, params, request }) =>
   issues.listActivities(user.id, params.id, Number(request.nextUrl.searchParams.get("limit") ?? 12)),
 );
@@ -152,77 +150,71 @@ route("GET", "workspaces/:id/search", ({ user, params, request }) =>
 );
 
 // --- Members ----------------------------------------------------------------
-route("PATCH", "members/:id", ({ user, params, body }) => {
-  workspaces.changeMemberRole(user.id, params.id, body.role);
+route("PATCH", "members/:id", async ({ user, params, body }) => {
+  await workspaces.changeMemberRole(user.id, params.id, body.role);
   return ok;
 });
-route("DELETE", "members/:id", ({ user, params }) => {
-  workspaces.removeMember(user.id, params.id);
+route("DELETE", "members/:id", async ({ user, params }) => {
+  await workspaces.removeMember(user.id, params.id);
   return ok;
 });
 
 // --- Issues -----------------------------------------------------------------
-route("GET", "projects/:id/issues", ({ user, params }) =>
-  issues.listProjectIssues(user.id, params.id),
-);
+route("GET", "projects/:id/issues", ({ user, params }) => issues.listProjectIssues(user.id, params.id));
 route("POST", "projects/:id/issues", ({ user, params, body }) =>
   issues.createIssue(user.id, params.id, body),
 );
 route("GET", "issues/:id", ({ user, params }) => issues.getIssueDetail(user.id, params.id));
-route("PATCH", "issues/:id", ({ user, params, body }) =>
-  issues.updateIssue(user.id, params.id, body),
-);
-route("DELETE", "issues/:id", ({ user, params }) => {
-  issues.deleteIssue(user.id, params.id);
+route("PATCH", "issues/:id", ({ user, params, body }) => issues.updateIssue(user.id, params.id, body));
+route("DELETE", "issues/:id", async ({ user, params }) => {
+  await issues.deleteIssue(user.id, params.id);
   return ok;
 });
 route("GET", "issues/:id/subtasks", ({ user, params }) => issues.listSubtasks(user.id, params.id));
 route("GET", "issues/:id/comments", ({ user, params }) => issues.listComments(user.id, params.id));
-route("POST", "issues/:id/comments", ({ user, params, body }) => {
-  issues.addComment(user.id, params.id, body.body);
+route("POST", "issues/:id/comments", async ({ user, params, body }) => {
+  await issues.addComment(user.id, params.id, body.body);
   return ok;
 });
-route("PATCH", "comments/:id", ({ user, params, body }) => {
-  issues.editComment(user.id, params.id, body.body);
+route("PATCH", "comments/:id", async ({ user, params, body }) => {
+  await issues.editComment(user.id, params.id, body.body);
   return ok;
 });
-route("DELETE", "comments/:id", ({ user, params }) => {
-  issues.deleteComment(user.id, params.id);
+route("DELETE", "comments/:id", async ({ user, params }) => {
+  await issues.deleteComment(user.id, params.id);
   return ok;
 });
 route("GET", "issues/:id/links", ({ user, params }) => issues.listLinks(user.id, params.id));
-route("POST", "issues/:id/links", ({ user, params, body }) => {
-  issues.addLink(user.id, params.id, body);
+route("POST", "issues/:id/links", async ({ user, params, body }) => {
+  await issues.addLink(user.id, params.id, body);
   return ok;
 });
-route("DELETE", "links/:id", ({ user, params }) => {
-  issues.removeLink(user.id, params.id);
+route("DELETE", "links/:id", async ({ user, params }) => {
+  await issues.removeLink(user.id, params.id);
   return ok;
 });
 route("GET", "issues/:id/time", ({ user, params }) => issues.listTimeEntries(user.id, params.id));
-route("POST", "issues/:id/time", ({ user, params, body }) => {
-  issues.addTimeEntry(user.id, params.id, body);
+route("POST", "issues/:id/time", async ({ user, params, body }) => {
+  await issues.addTimeEntry(user.id, params.id, body);
   return ok;
 });
 
 // --- Subscriptions, inbox -------------------------------------------------------
-route("GET", "issues/:id/subscription", ({ user, params }) => ({
-  subscribed: notifications.isSubscribed(user.id, params.id),
+route("GET", "issues/:id/subscription", async ({ user, params }) => ({
+  subscribed: await notifications.isSubscribed(user.id, params.id),
 }));
 route("PATCH", "issues/:id/subscription", ({ user, params, body }) =>
   notifications.setSubscribed(user.id, params.id, Boolean(body.subscribed)),
 );
-route("GET", "workspaces/:id/inbox", ({ user, params }) =>
-  notifications.listInbox(user.id, params.id),
-);
+route("GET", "workspaces/:id/inbox", ({ user, params }) => notifications.listInbox(user.id, params.id));
 route("GET", "workspaces/:id/inbox/unread", ({ user, params }) =>
   notifications.unreadCount(user.id, params.id),
 );
 route("POST", "workspaces/:id/inbox/read", ({ user, params, body }) =>
   notifications.markRead(user.id, params.id, body.ids),
 );
-route("DELETE", "attachments/:id", ({ user, params }) => {
-  attachments.deleteAttachment(user.id, params.id);
+route("DELETE", "attachments/:id", async ({ user, params }) => {
+  await attachments.deleteAttachment(user.id, params.id);
   return ok;
 });
 
@@ -232,56 +224,52 @@ route("POST", "projects/:id/statuses", ({ user, params, body }) =>
   statuses.createStatus(user.id, params.id, body),
 );
 route("PATCH", "statuses/:id", ({ user, params, body }) => statuses.updateStatus(user.id, params.id, body));
-route("DELETE", "statuses/:id", ({ user, params, request }) => {
-  statuses.deleteStatus(user.id, params.id, request.nextUrl.searchParams.get("move_to"));
+route("DELETE", "statuses/:id", async ({ user, params, request }) => {
+  await statuses.deleteStatus(user.id, params.id, request.nextUrl.searchParams.get("move_to"));
   return ok;
 });
 
 // --- Saved views ------------------------------------------------------------------
 route("GET", "workspaces/:id/views", ({ user, params }) => views.listViews(user.id, params.id));
-route("POST", "workspaces/:id/views", ({ user, params, body }) =>
-  views.createView(user.id, params.id, body),
-);
-route("DELETE", "views/:id", ({ user, params }) => {
-  views.deleteView(user.id, params.id);
+route("POST", "workspaces/:id/views", ({ user, params, body }) => views.createView(user.id, params.id, body));
+route("DELETE", "views/:id", async ({ user, params }) => {
+  await views.deleteView(user.id, params.id);
   return ok;
 });
 
 // --- Webhooks and automation rules -----------------------------------------------
-route("GET", "workspaces/:id/webhooks", ({ user, params }) =>
-  webhooks.listWebhooks(user.id, params.id),
-);
+route("GET", "workspaces/:id/webhooks", ({ user, params }) => webhooks.listWebhooks(user.id, params.id));
 route("POST", "workspaces/:id/webhooks", ({ user, params, body }) =>
   webhooks.createWebhook(user.id, params.id, body),
 );
-route("DELETE", "webhooks/:id", ({ user, params }) => {
-  webhooks.deleteWebhook(user.id, params.id);
+route("DELETE", "webhooks/:id", async ({ user, params }) => {
+  await webhooks.deleteWebhook(user.id, params.id);
   return ok;
 });
 route("GET", "projects/:id/rules", ({ user, params }) => automations.listRules(user.id, params.id));
 route("POST", "projects/:id/rules", ({ user, params, body }) =>
   automations.createRule(user.id, params.id, body),
 );
-route("DELETE", "rules/:id", ({ user, params }) => {
-  automations.deleteRule(user.id, params.id);
+route("DELETE", "rules/:id", async ({ user, params }) => {
+  await automations.deleteRule(user.id, params.id);
   return ok;
 });
 
 // --- API keys -----------------------------------------------------------------
 route("GET", "me/api-keys", ({ user }) => apiKeys.listApiKeys(user.id));
 route("POST", "me/api-keys", ({ user, body }) => apiKeys.createApiKey(user.id, body.name));
-route("DELETE", "me/api-keys/:id", ({ user, params }) => {
-  apiKeys.revokeApiKey(user.id, params.id);
+route("DELETE", "me/api-keys/:id", async ({ user, params }) => {
+  await apiKeys.revokeApiKey(user.id, params.id);
   return ok;
 });
 
 // --- Instance admin ---------------------------------------------------------
-route("GET", "admin/settings", ({ user }) => {
+route("GET", "admin/settings", async ({ user }) => {
   if (!user.is_instance_admin) throw new HttpError(403, "Instance admins only.");
-  return { signup_mode: auth.signupMode() };
+  return { signup_mode: await auth.signupMode() };
 });
-route("PATCH", "admin/settings", ({ user, body }) => ({
-  signup_mode: auth.setSignupMode(user, body.signup_mode),
+route("PATCH", "admin/settings", async ({ user, body }) => ({
+  signup_mode: await auth.setSignupMode(user, body.signup_mode),
 }));
 
 // ---------------------------------------------------------------------------
@@ -340,7 +328,7 @@ export async function handle(request: NextRequest, segments: string[]) {
     }
 
     const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
-    const apiUser = bearer ? apiKeys.userFromApiKey(bearer) : null;
+    const apiUser = bearer ? await apiKeys.userFromApiKey(bearer) : null;
     if (bearer && !apiUser) throw unauthorized("That API key isn't valid.");
 
     let body: Record<string, unknown> = {};
@@ -359,7 +347,7 @@ export async function handle(request: NextRequest, segments: string[]) {
       }
     }
 
-    const user = apiUser ?? userFromRequest(request);
+    const user = apiUser ?? (await userFromRequest(request));
     if (!r.public && !user) throw unauthorized();
 
     const result = await r.handler({ request, params, body, user: user as UserRow });

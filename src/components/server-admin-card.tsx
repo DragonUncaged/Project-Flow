@@ -72,8 +72,9 @@ export function ServerAdminCard() {
         <div className="space-y-2">
           <Label>Backups</Label>
           <p className="text-sm text-muted-foreground">
-            A copy of the database is saved every night in the data volume
-            (backups folder, newest 7 kept). You can also download one now.
+            When the server runs in Docker, a copy of the database is saved every
+            night in the data volume (backups folder, newest 7 kept). You can also
+            download one now. Attachments are not included.
           </p>
           <Button variant="outline" asChild>
             <a href="/api/admin/backup" download>

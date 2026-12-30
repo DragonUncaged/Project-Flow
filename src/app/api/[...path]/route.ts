@@ -9,7 +9,7 @@ type Params = { params: Promise<{ path: string[] }> };
 
 async function serve(request: NextRequest, { params }: Params) {
   const { path } = await params;
-  return handle(request, path);
+  return await handle(request, path);
 }
 
 export { serve as GET, serve as POST, serve as PATCH, serve as DELETE };

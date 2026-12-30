@@ -7,11 +7,11 @@ import type { UserRow } from "@/server/mappers";
 /** Signed-in user for Server Components and layouts. */
 export async function currentUser(): Promise<UserRow | null> {
   const store = await cookies();
-  return userFromSessionToken(store.get(SESSION_COOKIE)?.value);
+  return await userFromSessionToken(store.get(SESSION_COOKIE)?.value);
 }
 
-export function userFromRequest(request: NextRequest): UserRow | null {
-  return userFromSessionToken(request.cookies.get(SESSION_COOKIE)?.value);
+export async function userFromRequest(request: NextRequest): Promise<UserRow | null> {
+  return await userFromSessionToken(request.cookies.get(SESSION_COOKIE)?.value);
 }
 
 function isHttps(request: NextRequest) {
