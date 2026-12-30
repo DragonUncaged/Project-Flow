@@ -1,6 +1,6 @@
 import { getDb, newId, now } from "@/server/db";
 import { badRequest, notFound } from "@/server/errors";
-import { projectWorkspace, requireAdmin, requireMember } from "@/server/permissions";
+import { canSeeProject, requireProjectAccess } from "@/server/permissions";
 import { requireStatus } from "@/server/statuses";
 import type { IssuePriority } from "@/lib/database.types";
 
@@ -29,7 +29,7 @@ const ACTIONS: Action[] = ["assign_actor", "assign_user", "set_priority", "add_l
 const PRIORITIES: IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
 
 export function listRules(userId: string, projectId: string) {
-  requireMember(userId, projectWorkspace(projectId));
+  requireProjectAccess(userId, projectId);
   return (
     getDb()
       .prepare("select * from automation_rules where project_id = ? order by created_at asc")
@@ -42,8 +42,7 @@ export function createRule(
   projectId: string,
   input: { trigger?: unknown; trigger_value?: unknown; action?: unknown; action_value?: unknown },
 ) {
-  const workspaceId = projectWorkspace(projectId);
-  requireAdmin(userId, workspaceId);
+  const { workspaceId } = requireProjectAccess(userId, projectId, "admin");
   const trigger = input.trigger as Trigger;
   const action = input.action as Action;
   if (!TRIGGERS.includes(trigger)) throw badRequest("Unknown trigger.");
@@ -97,7 +96,7 @@ export function deleteRule(userId: string, ruleId: string) {
     | { project_id: string }
     | undefined;
   if (!rule) throw notFound();
-  requireAdmin(userId, projectWorkspace(rule.project_id));
+  requireProjectAccess(userId, rule.project_id, "admin");
   getDb().prepare("delete from automation_rules where id = ?").run(ruleId);
 }
 
@@ -122,7 +121,7 @@ export function applyRules(input: {
       getDb()
         .prepare("select 1 from workspace_members where workspace_id = ? and user_id = ?")
         .get(input.workspaceId, id),
-    );
+    ) && canSeeProject(id, input.projectId);
 
   for (const rule of rules) {
     if (rule.trigger === "status_changed" && rule.trigger_value !== input.status) continue;

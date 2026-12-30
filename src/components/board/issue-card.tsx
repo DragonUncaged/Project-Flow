@@ -5,7 +5,7 @@ import { CalendarDays } from "lucide-react";
 
 import { PriorityIcon } from "@/components/issues/field-icons";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import { LabelChip } from "@/components/issues/label-chip";
 import type { IssueWithRelations } from "@/lib/database.types";
 import { cn, initials, isOverdue, issueKey } from "@/lib/utils";
 
@@ -72,13 +72,7 @@ export function IssueCard({
           </span>
         )}
         {issue.labels.slice(0, 2).map((label) => (
-          <Badge
-            key={label}
-            variant="secondary"
-            className="px-1.5 py-0 text-[10px]"
-          >
-            {label}
-          </Badge>
+          <LabelChip key={label} name={label} className="px-1.5 py-0 text-[10px]" />
         ))}
         {issue.labels.length > 2 && (
           <span className="text-[10px] text-muted-foreground">

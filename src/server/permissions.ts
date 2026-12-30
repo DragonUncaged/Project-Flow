@@ -65,3 +65,86 @@ export function issueWorkspace(issueId: string): { workspaceId: string; projectI
   if (!row) throw notFound();
   return { workspaceId: row.workspace_id, projectId: row.project_id };
 }
+
+// ---------------------------------------------------------------------------
+// Private projects
+//
+// A project is either open to the whole workspace or private. A private
+// project is visible only to its members and to workspace owners and admins;
+// to anyone else it behaves as if it didn't exist (404).
+// ---------------------------------------------------------------------------
+export type ProjectVisibility = "workspace" | "private";
+type Need = "read" | "write" | "admin";
+
+export function isProjectMember(userId: string, projectId: string): boolean {
+  return Boolean(
+    getDb()
+      .prepare("select 1 from project_members where project_id = ? and user_id = ?")
+      .get(projectId, userId),
+  );
+}
+
+function projectRow(projectId: string) {
+  const row = getDb()
+    .prepare("select workspace_id, visibility from projects where id = ?")
+    .get(projectId) as { workspace_id: string; visibility: ProjectVisibility } | undefined;
+  if (!row) throw notFound();
+  return row;
+}
+
+/** Whether a user with this workspace role can see the project. */
+export function canSeeProject(userId: string, projectId: string, role?: WorkspaceRole | null): boolean {
+  const project = getDb()
+    .prepare("select workspace_id, visibility from projects where id = ?")
+    .get(projectId) as { workspace_id: string; visibility: ProjectVisibility } | undefined;
+  if (!project) return false;
+  const r = role === undefined ? workspaceRole(userId, project.workspace_id) : role;
+  if (!r) return false;
+  if (project.visibility === "workspace" || canAdminister(r)) return true;
+  return isProjectMember(userId, projectId);
+}
+
+function check(userId: string, workspaceId: string, projectId: string, need: Need) {
+  const role = requireMember(userId, workspaceId);
+  if (!canSeeProject(userId, projectId, role)) throw notFound();
+  if (need === "write" && !canWrite(role)) throw forbidden("Viewers can't make changes.");
+  if (need === "admin" && !canAdminister(role)) {
+    throw forbidden("Only workspace owners and admins can do that.");
+  }
+  return role;
+}
+
+/** Checks access to a project; private projects 404 for non-members. */
+export function requireProjectAccess(userId: string, projectId: string, need: Need = "read") {
+  const { workspace_id: workspaceId } = projectRow(projectId);
+  const role = check(userId, workspaceId, projectId, need);
+  return { role, workspaceId };
+}
+
+/** Checks access to an issue through its project. */
+export function requireIssueAccess(userId: string, issueId: string, need: Need = "read") {
+  const { workspaceId, projectId } = issueWorkspace(issueId);
+  const role = check(userId, workspaceId, projectId, need);
+  return { role, workspaceId, projectId };
+}
+
+/**
+ * Ids of the projects in a workspace that the user can see. Use it to filter
+ * workspace-wide lists (all issues, search, activity, inbox).
+ */
+export function visibleProjectIds(userId: string, workspaceId: string): Set<string> {
+  const role = workspaceRole(userId, workspaceId);
+  if (!role) return new Set();
+  const rows = (
+    canAdminister(role)
+      ? getDb().prepare("select id from projects where workspace_id = ?").all(workspaceId)
+      : getDb()
+          .prepare(
+            `select p.id from projects p
+             where p.workspace_id = ? and (p.visibility = 'workspace'
+               or exists (select 1 from project_members m where m.project_id = p.id and m.user_id = ?))`,
+          )
+          .all(workspaceId, userId)
+  ) as { id: string }[];
+  return new Set(rows.map((r) => r.id));
+}

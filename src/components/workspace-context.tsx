@@ -9,6 +9,7 @@ import type {
   Profile,
   Project,
   Workspace,
+  WorkspaceLabel,
   WorkspaceRole,
 } from "@/lib/database.types";
 
@@ -22,6 +23,8 @@ export interface WorkspaceContextValue {
   members: MemberWithProfile[];
   /** Can manage the whole server (sign-up rules, backups). */
   isInstanceAdmin: boolean;
+  /** Workspace labels and their colours. */
+  labels: WorkspaceLabel[];
   /** Each project's own workflow, by project id. */
   statuses: Record<
     string,
@@ -108,4 +111,11 @@ export function useAllStatuses(): StatusInfo[] {
     for (const list of Object.values(statuses)) for (const s of list) if (!seen.has(s.key)) seen.set(s.key, toInfo(s));
     return seen.size ? [...seen.values()] : STATUSES;
   }, [statuses]);
+}
+
+/** Colour of a label by name (grey for one not in the workspace list yet). */
+export function useLabelColor() {
+  const { labels } = useWorkspace();
+  const map = useMemo(() => new Map(labels.map((l) => [l.name, l.color])), [labels]);
+  return useCallback((name: string) => map.get(name) ?? "#9A9A96", [map]);
 }

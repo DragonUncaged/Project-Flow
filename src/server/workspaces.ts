@@ -3,12 +3,17 @@ import { badRequest, conflict, forbidden, fromSqliteError, notFound } from "@/se
 import { publish } from "@/server/events";
 import { seedDefaultStatuses, statusesForWorkspace } from "@/server/statuses";
 import { toProfile, type UserRow } from "@/server/mappers";
+import { labelsOf } from "@/server/labels";
 import {
   canAdminister,
+  isProjectMember,
   requireAdmin,
   requireMember,
+  requireProjectAccess,
   requireWriter,
+  visibleProjectIds,
   workspaceRole,
+  type ProjectVisibility,
 } from "@/server/permissions";
 import type {
   MemberWithProfile,
@@ -112,6 +117,15 @@ export function leaveWorkspace(userId: string, workspaceId: string) {
   getDb()
     .prepare("delete from workspace_members where workspace_id = ? and user_id = ?")
     .run(workspaceId, userId);
+  dropProjectMemberships(workspaceId, userId);
+}
+
+function dropProjectMemberships(workspaceId: string, userId: string) {
+  getDb()
+    .prepare(
+      "delete from project_members where user_id = ? and project_id in (select id from projects where workspace_id = ?)",
+    )
+    .run(userId, workspaceId);
 }
 
 /** Everything the workspace layout needs, or null when the user has no access. */
@@ -124,11 +138,16 @@ export function loadWorkspaceContext(user: UserRow, slug: string) {
   const role = workspaceRole(user.id, workspace.id);
   if (!role) return null;
 
-  const projects = db
-    .prepare(
-      "select * from projects where workspace_id = ? and status = 'active' order by created_at asc",
-    )
-    .all(workspace.id) as Project[];
+  const visible = visibleProjectIds(user.id, workspace.id);
+  const projects = (
+    db
+      .prepare(
+        "select * from projects where workspace_id = ? and status = 'active' order by created_at asc",
+      )
+      .all(workspace.id) as Project[]
+  ).filter((p) => visible.has(p.id));
+  const allStatuses = statusesForWorkspace(workspace.id);
+  const statuses = Object.fromEntries(Object.entries(allStatuses).filter(([id]) => visible.has(id)));
 
   const workspaces = db
     .prepare(
@@ -144,7 +163,8 @@ export function loadWorkspaceContext(user: UserRow, slug: string) {
     projects,
     workspaces,
     members: listMembers(workspace.id),
-    statuses: statusesForWorkspace(workspace.id),
+    statuses,
+    labels: labelsOf(workspace.id),
     isInstanceAdmin: Boolean(user.is_instance_admin),
   };
 }
@@ -222,6 +242,7 @@ export function removeMember(userId: string, memberId: string) {
   if (member.role === "owner") throw forbidden("The owner can't be removed.");
   if (!isSelf && !canAdminister(role)) throw forbidden();
   getDb().prepare("delete from workspace_members where id = ?").run(memberId);
+  dropProjectMemberships(member.workspace_id, member.user_id);
   publish({ workspaceId: member.workspace_id, topics: [`workspace:${member.workspace_id}`] });
 }
 
@@ -341,9 +362,10 @@ export function acceptInvite(user: UserRow, inviteId: string) {
 export function createProject(
   userId: string,
   workspaceId: string,
-  input: { name?: unknown; key?: unknown; description?: unknown },
+  input: { name?: unknown; key?: unknown; description?: unknown; visibility?: unknown },
 ): Project {
   requireWriter(userId, workspaceId);
+  const visibility = cleanVisibility(input.visibility ?? "workspace");
   const name = cleanName(input.name, "Project name");
   const key = String(input.key ?? "").trim().toUpperCase();
   if (!KEY_RE.test(key)) {
@@ -355,14 +377,112 @@ export function createProject(
   try {
     getDb()
       .prepare(
-        `insert into projects (id, workspace_id, key, name, description, lead_id, created_at, updated_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `insert into projects (id, workspace_id, key, name, description, lead_id, visibility, created_at, updated_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, workspaceId, key, name, description, userId, ts, ts);
+      .run(id, workspaceId, key, name, description, userId, visibility, ts, ts);
   } catch (error) {
     fromSqliteError(error, `Key "${key}" is already used in this workspace.`);
   }
   seedDefaultStatuses(id);
+  // The creator is always a member, so a private project never starts empty.
+  addMemberRow(id, userId);
   publish({ workspaceId, topics: [`workspace:${workspaceId}`] });
   return getDb().prepare("select * from projects where id = ?").get(id) as Project;
+}
+
+const VISIBILITIES: ProjectVisibility[] = ["workspace", "private"];
+
+function cleanVisibility(value: unknown): ProjectVisibility {
+  if (!VISIBILITIES.includes(value as ProjectVisibility)) {
+    throw badRequest('Visibility must be "workspace" or "private".');
+  }
+  return value as ProjectVisibility;
+}
+
+function addMemberRow(projectId: string, userId: string) {
+  getDb()
+    .prepare("insert into project_members (project_id, user_id, created_at) values (?, ?, ?) on conflict do nothing")
+    .run(projectId, userId, now());
+}
+
+function projectById(projectId: string): Project {
+  const row = getDb().prepare("select * from projects where id = ?").get(projectId) as Project | undefined;
+  if (!row) throw notFound();
+  return row;
+}
+
+/** Workspace admins, and the project's lead, manage a project's settings and members. */
+function requireProjectManager(userId: string, projectId: string) {
+  const { role, workspaceId } = requireProjectAccess(userId, projectId, "write");
+  const project = projectById(projectId);
+  if (!canAdminister(role) && project.lead_id !== userId) {
+    throw forbidden("Only workspace admins and the project lead can change this project.");
+  }
+  return { workspaceId, project };
+}
+
+export function updateProject(
+  userId: string,
+  projectId: string,
+  input: { name?: unknown; description?: unknown; visibility?: unknown; lead_id?: unknown },
+): Project {
+  const { workspaceId, project } = requireProjectManager(userId, projectId);
+  const db = getDb();
+  const next = {
+    name: input.name === undefined ? project.name : cleanName(input.name, "Project name"),
+    description:
+      input.description === undefined ? project.description : String(input.description ?? "").trim() || null,
+    visibility:
+      input.visibility === undefined ? (project as Project & { visibility: ProjectVisibility }).visibility : cleanVisibility(input.visibility),
+    lead_id: project.lead_id,
+  };
+  if (input.lead_id !== undefined) {
+    const leadId = input.lead_id === null ? null : String(input.lead_id);
+    if (leadId && !workspaceRole(leadId, workspaceId)) throw badRequest("The lead must be a workspace member.");
+    next.lead_id = leadId;
+  }
+  db.transaction(() => {
+    db.prepare(
+      "update projects set name = ?, description = ?, visibility = ?, lead_id = ?, updated_at = ? where id = ?",
+    ).run(next.name, next.description, next.visibility, next.lead_id, now(), projectId);
+    // Whoever makes a project private, and its lead, stay in it.
+    if (next.visibility === "private") {
+      addMemberRow(projectId, userId);
+      if (next.lead_id) addMemberRow(projectId, next.lead_id);
+    }
+  })();
+  publish({ workspaceId, projectId, topics: [`workspace:${workspaceId}`, `project:${projectId}`] });
+  return projectById(projectId);
+}
+
+export function listProjectMembers(userId: string, projectId: string) {
+  requireProjectAccess(userId, projectId);
+  const rows = getDb()
+    .prepare(
+      `select u.*, pm.created_at as added_at from project_members pm join users u on u.id = pm.user_id
+       where pm.project_id = ? order by u.full_name collate nocase`,
+    )
+    .all(projectId) as (UserRow & { added_at: string })[];
+  return rows.map((row) => ({ ...toProfile(row), added_at: row.added_at }));
+}
+
+export function addProjectMember(userId: string, projectId: string, input: { user_id?: unknown }) {
+  const { workspaceId } = requireProjectManager(userId, projectId);
+  const memberId = String(input.user_id ?? "");
+  if (!workspaceRole(memberId, workspaceId)) throw badRequest("Only workspace members can join a project.");
+  addMemberRow(projectId, memberId);
+  publish({ workspaceId, projectId, topics: [`workspace:${workspaceId}`, `project:${projectId}`] });
+  return listProjectMembers(userId, projectId);
+}
+
+export function removeProjectMember(userId: string, projectId: string, memberId: string) {
+  const isSelf = memberId === userId;
+  const { workspaceId } = isSelf
+    ? requireProjectAccess(userId, projectId)
+    : requireProjectManager(userId, projectId);
+  if (!isProjectMember(memberId, projectId)) throw notFound();
+  getDb().prepare("delete from project_members where project_id = ? and user_id = ?").run(projectId, memberId);
+  publish({ workspaceId, projectId, topics: [`workspace:${workspaceId}`, `project:${projectId}`] });
+  return { removed: true };
 }

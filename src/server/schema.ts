@@ -307,4 +307,33 @@ export const MIGRATIONS: string[] = [
     insert into issues_fts (rowid, title, description) values (new.rowid, new.title, new.description);
   end;
   `,
+  /* 4: private projects with their own members, and workspace labels with colours */ `
+  alter table projects add column visibility text not null default 'workspace'
+    check (visibility in ('workspace', 'private'));
+
+  create table project_members (
+    project_id text not null references projects (id) on delete cascade,
+    user_id text not null references users (id) on delete cascade,
+    created_at text not null,
+    primary key (project_id, user_id)
+  );
+  create index idx_project_members_user on project_members (user_id);
+
+  create table labels (
+    id text primary key,
+    workspace_id text not null references workspaces (id) on delete cascade,
+    name text not null check (length(name) between 1 and 40),
+    color text not null default '#9a9a96',
+    created_at text not null,
+    unique (workspace_id, name)
+  );
+
+  -- Every label already used on an issue becomes a workspace label.
+  insert or ignore into labels (id, workspace_id, name, color, created_at)
+  select lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2)
+           || '-a' || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))),
+         p.workspace_id, j.value, '#9a9a96', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  from issues i join projects p on p.id = i.project_id, json_each(i.labels) j
+  group by p.workspace_id, j.value;
+  `,
 ];

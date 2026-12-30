@@ -3,6 +3,7 @@ import { getDb, newId, now } from "@/server/db";
 import { badRequest, forbidden, fromSqliteError, notFound } from "@/server/errors";
 import { publish } from "@/server/events";
 import { findMentions, notify, subscribe, subscribersOf } from "@/server/notifications";
+import { ensureLabels } from "@/server/labels";
 import { defaultStatusKey, isClosedCategory, requireStatus } from "@/server/statuses";
 import { emitWebhook } from "@/server/webhooks";
 import {
@@ -15,10 +16,11 @@ import {
 } from "@/server/mappers";
 import {
   canAdminister,
-  issueWorkspace,
-  projectWorkspace,
+  canSeeProject,
+  requireIssueAccess,
   requireMember,
-  requireWriter,
+  requireProjectAccess,
+  visibleProjectIds,
 } from "@/server/permissions";
 import type {
   Activity,
@@ -109,14 +111,17 @@ function issueTopics(projectId: string, issueId: string, workspaceId: string) {
   return [`project:${projectId}`, `issue:${issueId}`, `workspace:${workspaceId}`];
 }
 
-/** The assignee must belong to the issue's workspace. */
-function checkAssignee(workspaceId: string, assigneeId: unknown) {
+/** The assignee must belong to the workspace and be able to see the project. */
+function checkAssignee(workspaceId: string, projectId: string, assigneeId: unknown) {
   if (assigneeId === null || assigneeId === undefined) return null;
   const id = String(assigneeId);
   const member = getDb()
     .prepare("select 1 from workspace_members where workspace_id = ? and user_id = ?")
     .get(workspaceId, id);
   if (!member) throw badRequest("The assignee isn't a member of this workspace.");
+  if (!canSeeProject(id, projectId)) {
+    throw badRequest("The assignee isn't a member of this private project.");
+  }
   return id;
 }
 
@@ -172,7 +177,7 @@ function cleanDescription(value: unknown) {
 // Reading issues
 // ---------------------------------------------------------------------------
 export function listProjectIssues(userId: string, projectId: string): IssueWithRelations[] {
-  requireMember(userId, projectWorkspace(projectId));
+  requireProjectAccess(userId, projectId);
   const rows = getDb()
     .prepare("select * from issues where project_id = ? order by sort_order asc, created_at desc")
     .all(projectId) as IssueRow[];
@@ -181,13 +186,16 @@ export function listProjectIssues(userId: string, projectId: string): IssueWithR
 
 export function listWorkspaceIssues(userId: string, workspaceId: string) {
   requireMember(userId, workspaceId);
-  const rows = getDb()
+  const visible = visibleProjectIds(userId, workspaceId);
+  const rows = (getDb()
     .prepare(
       `select i.*, p.key as p_key, p.name as p_name, p.workspace_id as p_workspace_id
        from issues i join projects p on p.id = i.project_id
        where p.workspace_id = ? order by i.created_at desc`,
     )
-    .all(workspaceId) as (IssueRow & { p_key: string; p_name: string; p_workspace_id: string })[];
+    .all(workspaceId) as (IssueRow & { p_key: string; p_name: string; p_workspace_id: string })[]).filter(
+    (row) => visible.has(row.project_id),
+  );
   const issues = withRelations(
     rows.map((row) => {
       const issue: Partial<typeof row> = { ...row };
@@ -209,8 +217,7 @@ export function listWorkspaceIssues(userId: string, workspaceId: string) {
 }
 
 export function getIssueDetail(userId: string, issueId: string) {
-  const { workspaceId } = issueWorkspace(issueId);
-  requireMember(userId, workspaceId);
+  requireIssueAccess(userId, issueId);
   const row = getIssueRow(issueId);
   const project = getDb()
     .prepare("select id, key, name, workspace_id from projects where id = ?")
@@ -219,7 +226,7 @@ export function getIssueDetail(userId: string, issueId: string) {
 }
 
 export function listSubtasks(userId: string, issueId: string) {
-  requireMember(userId, issueWorkspace(issueId).workspaceId);
+  requireIssueAccess(userId, issueId);
   return getDb()
     .prepare(
       "select id, title, number, status, project_id from issues where parent_id = ? order by created_at asc, rowid asc",
@@ -233,6 +240,7 @@ export function listSubtasks(userId: string, issueId: string) {
  */
 export function searchIssues(userId: string, workspaceId: string, query: string) {
   requireMember(userId, workspaceId);
+  const visible = visibleProjectIds(userId, workspaceId);
   const q = query.trim().slice(0, 200);
   if (q.length < 2) return [];
   const db = getDb();
@@ -241,6 +249,7 @@ export function searchIssues(userId: string, workspaceId: string, query: string)
     title: string;
     number: number;
     status: IssueStatus;
+    project_id: string;
     key: string;
     workspace_id: string;
   };
@@ -250,12 +259,12 @@ export function searchIssues(userId: string, workspaceId: string, query: string)
   if (keyMatch) {
     const row = db
       .prepare(
-        `select i.id, i.title, i.number, i.status, p.key, p.workspace_id
+        `select i.id, i.title, i.number, i.status, i.project_id, p.key, p.workspace_id
          from issues i join projects p on p.id = i.project_id
          where p.workspace_id = ? and p.key = ? and i.number = ?`,
       )
       .get(workspaceId, keyMatch[1].toUpperCase(), Number(keyMatch[2])) as Hit | undefined;
-    if (row) hits.push(row);
+    if (row && visible.has(row.project_id)) hits.push(row);
   }
 
   const terms = q
@@ -266,15 +275,17 @@ export function searchIssues(userId: string, workspaceId: string, query: string)
   if (terms.length > 0) {
     const rows = db
       .prepare(
-        `select i.id, i.title, i.number, i.status, p.key, p.workspace_id
+        `select i.id, i.title, i.number, i.status, i.project_id, p.key, p.workspace_id
          from issues_fts f
          join issues i on i.rowid = f.rowid
          join projects p on p.id = i.project_id
          where issues_fts match ? and p.workspace_id = ?
-         order by bm25(issues_fts, 5.0, 1.0) limit 8`,
+         order by bm25(issues_fts, 5.0, 1.0) limit 60`,
       )
       .all(terms.join(" "), workspaceId) as Hit[];
-    for (const row of rows) if (!hits.some((h) => h.id === row.id)) hits.push(row);
+    for (const row of rows) {
+      if (visible.has(row.project_id) && !hits.some((h) => h.id === row.id)) hits.push(row);
+    }
   }
 
   return hits.slice(0, 8).map((r) => ({
@@ -294,8 +305,7 @@ export function createIssue(
   projectId: string,
   input: Record<string, unknown>,
 ): IssueWithRelations {
-  const workspaceId = projectWorkspace(projectId);
-  requireWriter(userId, workspaceId);
+  const { workspaceId } = requireProjectAccess(userId, projectId, "write");
   const db = getDb();
 
   const status = requireStatus(projectId, input.status ?? defaultStatusKey(projectId)).key as IssueStatus;
@@ -308,7 +318,7 @@ export function createIssue(
     description: cleanDescription(input.description ?? ""),
     status,
     priority,
-    assignee_id: checkAssignee(workspaceId, input.assignee_id),
+    assignee_id: checkAssignee(workspaceId, projectId, input.assignee_id),
     labels: JSON.stringify(labels),
     due_date: cleanDate(input.due_date),
     story_points: cleanPoints(input.story_points),
@@ -332,6 +342,7 @@ export function createIssue(
     values.status = requireStatus(projectId, ruled.status).key as IssueStatus;
   }
 
+  ensureLabels(workspaceId, JSON.parse(values.labels as string) as string[]);
   const id = newId();
   const ts = now();
   db.transaction(() => {
@@ -402,8 +413,7 @@ const EDITABLE = [
 ] as const;
 
 export function updateIssue(userId: string, issueId: string, patch: Record<string, unknown>) {
-  const { workspaceId, projectId } = issueWorkspace(issueId);
-  requireWriter(userId, workspaceId);
+  const { workspaceId, projectId } = requireIssueAccess(userId, issueId, "write");
   const db = getDb();
   const old = getIssueRow(issueId);
 
@@ -426,7 +436,7 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
         next.priority = value;
         break;
       case "assignee_id":
-        next.assignee_id = checkAssignee(workspaceId, value);
+        next.assignee_id = checkAssignee(workspaceId, projectId, value);
         break;
       case "labels":
         next.labels = JSON.stringify(cleanLabels(value));
@@ -464,6 +474,7 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
     if (ruled.labels) next.labels = JSON.stringify(ruled.labels);
   }
 
+  if (typeof next.labels === "string") ensureLabels(workspaceId, JSON.parse(next.labels) as string[]);
   const ts = now();
   if ("status" in next && next.status !== old.status) {
     const wasClosed = isClosedCategory(requireStatus(projectId, old.status).category) && old.completed_at;
@@ -531,8 +542,7 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
 }
 
 export function deleteIssue(userId: string, issueId: string) {
-  const { workspaceId, projectId } = issueWorkspace(issueId);
-  const role = requireMember(userId, workspaceId);
+  const { workspaceId, projectId, role } = requireIssueAccess(userId, issueId);
   const issue = getIssueRow(issueId);
   if (issue.reporter_id !== userId && !canAdminister(role)) {
     throw forbidden("Only the reporter or a workspace admin can delete this issue.");
@@ -569,7 +579,7 @@ function cleanBody(value: unknown) {
 }
 
 export function listComments(userId: string, issueId: string): CommentWithAuthor[] {
-  requireMember(userId, issueWorkspace(issueId).workspaceId);
+  requireIssueAccess(userId, issueId);
   const rows = getDb()
     .prepare("select * from comments where issue_id = ? order by created_at asc, rowid asc")
     .all(issueId) as CommentRow[];
@@ -578,8 +588,7 @@ export function listComments(userId: string, issueId: string): CommentWithAuthor
 }
 
 export function addComment(userId: string, issueId: string, bodyInput: unknown) {
-  const { workspaceId, projectId } = issueWorkspace(issueId);
-  requireWriter(userId, workspaceId);
+  const { workspaceId, projectId } = requireIssueAccess(userId, issueId, "write");
   const ts = now();
   const body = cleanBody(bodyInput);
   const id = newId();
@@ -616,8 +625,7 @@ function getComment(commentId: string) {
 
 export function editComment(userId: string, commentId: string, bodyInput: unknown) {
   const comment = getComment(commentId);
-  const { workspaceId } = issueWorkspace(comment.issue_id);
-  requireMember(userId, workspaceId);
+  const { workspaceId } = requireIssueAccess(userId, comment.issue_id);
   if (comment.author_id !== userId) throw forbidden("You can only edit your own comments.");
   getDb()
     .prepare("update comments set body = ?, edited = 1, updated_at = ? where id = ?")
@@ -627,8 +635,7 @@ export function editComment(userId: string, commentId: string, bodyInput: unknow
 
 export function deleteComment(userId: string, commentId: string) {
   const comment = getComment(commentId);
-  const { workspaceId } = issueWorkspace(comment.issue_id);
-  const role = requireMember(userId, workspaceId);
+  const { workspaceId, role } = requireIssueAccess(userId, comment.issue_id);
   if (comment.author_id !== userId && !canAdminister(role)) throw forbidden();
   getDb().prepare("delete from comments where id = ?").run(commentId);
   publish({ workspaceId, topics: [`comments:${comment.issue_id}`] });
@@ -638,7 +645,8 @@ export function deleteComment(userId: string, commentId: string) {
 // Links between issues
 // ---------------------------------------------------------------------------
 export function listLinks(userId: string, issueId: string) {
-  requireMember(userId, issueWorkspace(issueId).workspaceId);
+  const { workspaceId } = requireIssueAccess(userId, issueId);
+  const visible = visibleProjectIds(userId, workspaceId);
   const db = getDb();
   const links = db
     .prepare(
@@ -651,11 +659,19 @@ export function listLinks(userId: string, issueId: string) {
     link_type: IssueLinkType;
   }[];
   const ref = db.prepare("select id, title, number, status, project_id from issues where id = ?");
-  return links.map((link) => ({
-    ...link,
-    source: ref.get(link.source_issue_id) ?? null,
-    target: ref.get(link.target_issue_id) ?? null,
-  }));
+  type Ref = { id: string; title: string; number: number; status: string; project_id: string };
+  // A link to an issue in a private project the user can't see is left out.
+  return links
+    .map((link) => ({
+      ...link,
+      source: (ref.get(link.source_issue_id) as Ref | undefined) ?? null,
+      target: (ref.get(link.target_issue_id) as Ref | undefined) ?? null,
+    }))
+    .filter(
+      (link) =>
+        (!link.source || visible.has(link.source.project_id)) &&
+        (!link.target || visible.has(link.target.project_id)),
+    );
 }
 
 export function addLink(
@@ -668,12 +684,11 @@ export function addLink(
   if (sourceId !== issueId && targetId !== issueId) throw badRequest("The link must involve this issue.");
   const type = (input.type ?? "blocks") as IssueLinkType;
   if (!LINK_TYPES.includes(type)) throw badRequest("Unknown link type.");
-  const source = issueWorkspace(sourceId);
-  const target = issueWorkspace(targetId);
+  const source = requireIssueAccess(userId, sourceId, "write");
+  const target = requireIssueAccess(userId, targetId);
   if (source.workspaceId !== target.workspaceId) {
     throw badRequest("Both issues must be in the same workspace.");
   }
-  requireWriter(userId, source.workspaceId);
   if (sourceId === targetId) throw badRequest("An issue can't link to itself.");
   try {
     getDb()
@@ -692,8 +707,7 @@ export function removeLink(userId: string, linkId: string) {
     | { source_issue_id: string; target_issue_id: string }
     | undefined;
   if (!link) throw notFound();
-  const { workspaceId } = issueWorkspace(link.source_issue_id);
-  requireWriter(userId, workspaceId);
+  const { workspaceId } = requireIssueAccess(userId, link.source_issue_id, "write");
   getDb().prepare("delete from issue_links where id = ?").run(linkId);
   publish({
     workspaceId,
@@ -705,7 +719,7 @@ export function removeLink(userId: string, linkId: string) {
 // Time tracking
 // ---------------------------------------------------------------------------
 export function listTimeEntries(userId: string, issueId: string) {
-  requireMember(userId, issueWorkspace(issueId).workspaceId);
+  requireIssueAccess(userId, issueId);
   const rows = getDb()
     .prepare(
       `select t.*, u.full_name from time_entries t left join users u on u.id = t.user_id
@@ -723,8 +737,7 @@ export function addTimeEntry(
   issueId: string,
   input: { minutes?: unknown; note?: unknown },
 ) {
-  const { workspaceId } = issueWorkspace(issueId);
-  requireWriter(userId, workspaceId);
+  const { workspaceId } = requireIssueAccess(userId, issueId, "write");
   const minutes = Number(input.minutes);
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
     throw badRequest("Minutes must be a whole number from 1 to 1440.");
@@ -743,11 +756,14 @@ export function addTimeEntry(
 // ---------------------------------------------------------------------------
 export function listActivities(userId: string, workspaceId: string, limit = 12) {
   requireMember(userId, workspaceId);
-  const rows = getDb()
-    .prepare("select * from activities where workspace_id = ? order by created_at desc, rowid desc limit ?")
-    .all(workspaceId, Math.min(Math.max(limit, 1), 100)) as (Omit<Activity, "details"> & {
-    details: string;
-  })[];
+  const visible = visibleProjectIds(userId, workspaceId);
+  const rows = (
+    getDb()
+      .prepare("select * from activities where workspace_id = ? order by created_at desc, rowid desc limit ?")
+      .all(workspaceId, 300) as (Omit<Activity, "details"> & { details: string })[]
+  )
+    .filter((r) => !r.project_id || visible.has(r.project_id))
+    .slice(0, Math.min(Math.max(limit, 1), 100));
   const profiles = profilesById(rows.map((r) => r.actor_id));
   return rows.map((r) => ({ ...toActivity(r), actor: profiles.get(r.actor_id) ?? null }));
 }

@@ -6,7 +6,7 @@ import { Check, ChevronsUpDown, Tag, UserCircle2, X } from "lucide-react";
 import { PriorityIcon, StatusIcon } from "@/components/issues/field-icons";
 import { useProjectStatuses, useWorkspace } from "@/components/workspace-context";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import { LabelChip } from "@/components/issues/label-chip";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -192,7 +192,8 @@ export function LabelPicker({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  const options = Array.from(new Set([...SUGGESTED_LABELS, ...value]));
+  const { labels } = useWorkspace();
+  const options = Array.from(new Set([...labels.map((l) => l.name), ...SUGGESTED_LABELS, ...value]));
   const cleanSearch = search.trim().toLowerCase().replace(/\s+/g, "-");
 
   function toggle(label: string) {
@@ -206,8 +207,7 @@ export function LabelPicker({
   return (
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
       {value.map((label) => (
-        <Badge key={label} variant="secondary" className="gap-1 pr-1">
-          {label}
+        <LabelChip key={label} name={label} className="pr-1">
           <button
             type="button"
             aria-label={`Remove ${label}`}
@@ -216,7 +216,7 @@ export function LabelPicker({
           >
             <X className="size-3" />
           </button>
-        </Badge>
+        </LabelChip>
       ))}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
