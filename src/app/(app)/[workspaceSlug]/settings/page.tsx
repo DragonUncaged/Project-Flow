@@ -9,6 +9,7 @@ import { ServerAdminCard } from "@/components/server-admin-card";
 import { WorkflowCard } from "@/components/workflow-card";
 import { LabelsCard, ProjectAccessCard } from "@/components/settings-access";
 import { ApiKeysCard, AutomationsCard, WebhooksCard } from "@/components/settings-integrations";
+import { McpCard, SlackCard } from "@/components/settings-slack";
 import { useWorkspace } from "@/components/workspace-context";
 import {
   AlertDialog,
@@ -131,6 +132,8 @@ export default function SettingsPage() {
       {isAdmin && <WorkflowCard />}
       <LabelsCard />
       <ApiKeysCard />
+      <McpCard />
+      {isAdmin && <SlackCard />}
       {isAdmin && <WebhooksCard />}
       {isAdmin && <AutomationsCard />}
       {isInstanceAdmin && <ServerAdminCard />}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
   Ban,
@@ -80,6 +80,12 @@ import { useUiStore } from "@/stores/ui-store";
 export function IssueDetailSheet() {
   const selectedIssueId = useUiStore((s) => s.selectedIssueId);
   const setSelectedIssueId = useUiStore((s) => s.setSelectedIssueId);
+
+  // Links from Slack and alerts open an issue with ?issue=<id>.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("issue");
+    if (id && /^[0-9a-f-]{36}$/i.test(id)) setSelectedIssueId(id);
+  }, [setSelectedIssueId]);
 
   return (
     <Sheet
