@@ -8,6 +8,7 @@ import * as automations from "@/server/automations";
 import * as issues from "@/server/issues";
 import * as labels from "@/server/labels";
 import * as notifications from "@/server/notifications";
+import * as slack from "@/server/slack";
 import * as statuses from "@/server/statuses";
 import * as views from "@/server/views";
 import * as webhooks from "@/server/webhooks";
@@ -137,6 +138,14 @@ route("POST", "projects/:id/members", ({ user, params, body }) =>
 route("DELETE", "projects/:id/members/:userId", ({ user, params }) =>
   workspaces.removeProjectMember(user.id, params.id, params.userId),
 );
+route("GET", "workspaces/:id/slack", ({ user, params }) => slack.getSlackSettings(user.id, params.id));
+route("POST", "workspaces/:id/slack", ({ user, params, body }) => slack.saveSlackSettings(user.id, params.id, body));
+route("DELETE", "workspaces/:id/slack", ({ user, params }) => {
+  slack.disconnectSlack(user.id, params.id);
+  return ok;
+});
+route("GET", "slack/link/:code", ({ user, params }) => slack.previewLink(user.id, params.code));
+route("POST", "slack/link/:code", ({ user, params }) => slack.confirmLink(user.id, params.code));
 route("GET", "workspaces/:id/labels", ({ user, params }) => labels.listLabels(user.id, params.id));
 route("POST", "workspaces/:id/labels", ({ user, params, body }) => labels.createLabel(user.id, params.id, body));
 route("PATCH", "labels/:id", ({ user, params, body }) => labels.updateLabel(user.id, params.id, body));

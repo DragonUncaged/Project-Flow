@@ -28,6 +28,7 @@ const RESERVED_SLUGS = new Set([
   "setup",
   "onboarding",
   "api",
+  "slack",
   "settings",
   "admin",
   "invite",

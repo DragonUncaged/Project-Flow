@@ -70,6 +70,9 @@ host folder instead of a named volume, make it writable by UID 1000
   progress, assign it to whoever moved it".
 - 🔌 **API, webhooks and MCP** — personal API keys, signed JSON webhooks or
   ntfy push alerts, and a built-in MCP server for AI assistants.
+- 💬 **Slack** — file issues with `/projectflow KEY title` or the *Create
+  issue* action on any message, and post new and closed issues to a channel.
+  Settings → Slack gives you a ready app manifest.
 - 🔒 **Private projects** — keep a project to the people you add (like a
   Linear team); workspace admins can always see everything.
 - 🏷️ **Labels with colours** — shared across the workspace; renaming or
@@ -176,7 +179,36 @@ Tools: `list_workspaces`, `list_projects`, `list_issues`, `my_issues`,
 Webhooks (**Settings → Webhooks and alerts**, workspace admins) send
 `issue.created`, `issue.updated`, `issue.deleted` and `comment.created`. JSON
 webhooks carry `X-ProjectFlow-Signature: sha256=<HMAC of the body with your
-signing secret>`; ntfy webhooks post a one-line message to the topic URL.
+signing secret>`; ntfy and Slack webhooks post a one-line message (to an ntfy
+topic, or a Slack incoming-webhook URL). Events from private projects only go
+to JSON webhooks.
+
+## Slack
+
+People can file issues from Slack. Each issue is created as the person who
+asked, with their own permissions, so private projects stay private.
+
+1. Set `APP_URL` to the address people use to reach ProjectFlow, for example
+   `https://pm.example.com`. Slack needs to reach it over HTTPS.
+2. In **Settings → Slack**, copy the app manifest. At
+   [api.slack.com/apps](https://api.slack.com/apps) choose **Create New App →
+   From a manifest**, paste it, and install the app.
+3. Paste the app's **Signing Secret**, and optionally its **Bot User OAuth
+   Token**, into **Settings → Slack**, and pick a default project.
+
+Then, in Slack:
+
+- `/projectflow WEB Fix the login page` creates an issue in project WEB
+  (without a key it goes to the default project).
+- **Create issue** in any message's ⋯ menu turns the message into an issue,
+  with a link back to it.
+- `/projectflow projects` lists the projects you can file into, and
+  `/projectflow help` shows the commands.
+
+With a bot token, people are matched to ProjectFlow members by email. Without
+one, each person runs `/projectflow link` once and confirms in ProjectFlow.
+Every request from Slack is checked against the signing secret and refused if
+it's more than five minutes old.
 
 ---
 

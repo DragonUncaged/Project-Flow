@@ -392,6 +392,8 @@ export function createIssue(
   emitWebhook({
     workspaceId,
     type: "issue.created",
+    projectId,
+    issueId: created.id,
     summary: `${projectKey(projectId)}-${created.number} created: ${created.title}`,
     data: { issue: publicIssue(created), project_id: projectId },
   });
@@ -534,7 +536,9 @@ export function updateIssue(userId: string, issueId: string, patch: Record<strin
     emitWebhook({
       workspaceId,
       type: "issue.updated",
-      summary: `${projectKey(projectId)}-${updated.number} updated: ${Object.keys(changes).join(", ")}`,
+      projectId,
+      issueId,
+      summary: `${projectKey(projectId)}-${updated.number} ${describeChanges(projectId, changes)}: ${updated.title}`,
       data: { issue: publicIssue(updated), changes },
     });
   }
@@ -554,6 +558,7 @@ export function deleteIssue(userId: string, issueId: string) {
   emitWebhook({
     workspaceId,
     type: "issue.deleted",
+    projectId,
     summary: `${projectKey(projectId)}-${issue.number} deleted: ${issue.title}`,
     data: { issue_id: issueId, project_id: projectId, number: issue.number },
   });
@@ -610,6 +615,8 @@ export function addComment(userId: string, issueId: string, bodyInput: unknown) 
   emitWebhook({
     workspaceId,
     type: "comment.created",
+    projectId,
+    issueId,
     summary: `New comment on ${projectKey(projectId)}-${issue.number}: ${preview}`,
     data: { comment_id: id, issue_id: issueId, author_id: userId, body },
   });
@@ -768,3 +775,12 @@ export function listActivities(userId: string, workspaceId: string, limit = 12) 
   return rows.map((r) => ({ ...toActivity(r), actor: profiles.get(r.actor_id) ?? null }));
 }
 
+/** "moved to Done, reassigned" — a short human line for alerts. */
+function describeChanges(projectId: string, changes: Record<string, { from: unknown; to: unknown }>) {
+  const parts: string[] = [];
+  if (changes.status) parts.push(`moved to ${requireStatus(projectId, String(changes.status.to)).name}`);
+  if (changes.assignee_id) parts.push(changes.assignee_id.to ? "reassigned" : "unassigned");
+  if (changes.priority) parts.push(`priority set to ${String(changes.priority.to)}`);
+  if (changes.title) parts.push("renamed");
+  return parts.join(", ") || "updated";
+}

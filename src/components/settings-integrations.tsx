@@ -128,12 +128,12 @@ export function WebhooksCard() {
   const { data: hooks } = useQuery({
     queryKey: key,
     queryFn: () =>
-      api<{ id: string; url: string; kind: "json" | "ntfy"; last_status: string | null }[]>(
+      api<{ id: string; url: string; kind: "json" | "ntfy" | "slack"; last_status: string | null }[]>(
         `workspaces/${workspace.id}/webhooks`,
       ),
   });
   const [url, setUrl] = useState("");
-  const [kind, setKind] = useState<"json" | "ntfy">("json");
+  const [kind, setKind] = useState<"json" | "ntfy" | "slack">("json");
   const [secret, setSecret] = useState<string | null>(null);
 
   async function create(event: React.FormEvent) {
@@ -162,24 +162,32 @@ export function WebhooksCard() {
         <CardDescription>
           Send issue and comment events to another app. JSON webhooks are
           signed with <code>X-ProjectFlow-Signature</code>; ntfy sends a short
-          push message to an ntfy topic URL.
+          push message to an ntfy topic URL; Slack posts to a channel through a
+          Slack incoming webhook. Private projects only go to JSON webhooks.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {secret && <SecretOnce label="Signing secret for the new webhook" value={secret} />}
         <form onSubmit={create} className="flex flex-wrap gap-2">
-          <Select value={kind} onValueChange={(v) => setKind(v as "json" | "ntfy")}>
+          <Select value={kind} onValueChange={(v) => setKind(v as "json" | "ntfy" | "slack")}>
             <SelectTrigger className="w-32">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="json">JSON</SelectItem>
               <SelectItem value="ntfy">ntfy</SelectItem>
+              <SelectItem value="slack">Slack channel</SelectItem>
             </SelectContent>
           </Select>
           <Input
             className="min-w-64 flex-1"
-            placeholder={kind === "ntfy" ? "https://ntfy.sh/your-topic" : "https://example.com/hooks/projectflow"}
+            placeholder={
+              kind === "ntfy"
+                ? "https://ntfy.sh/your-topic"
+                : kind === "slack"
+                  ? "https://hooks.slack.com/services/…"
+                  : "https://example.com/hooks/projectflow"
+            }
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />

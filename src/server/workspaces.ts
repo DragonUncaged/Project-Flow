@@ -33,6 +33,7 @@ export const RESERVED_SLUGS = new Set([
   "api",
   "settings",
   "admin",
+  "slack",
   "invite",
 ]);
 

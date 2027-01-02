@@ -336,4 +336,50 @@ export const MIGRATIONS: string[] = [
   from issues i join projects p on p.id = i.project_id, json_each(i.labels) j
   group by p.workspace_id, j.value;
   `,
+  /* 5: Slack app: one connection per workspace, and links from Slack users to ProjectFlow users */ `
+  create table slack_connections (
+    workspace_id text primary key references workspaces (id) on delete cascade,
+    team_id text unique,
+    team_name text,
+    signing_secret text not null,
+    bot_token text,
+    default_project_id text references projects (id) on delete set null,
+    created_by text not null references users (id),
+    created_at text not null,
+    updated_at text not null
+  );
+
+  create table slack_user_links (
+    team_id text not null,
+    slack_user_id text not null,
+    user_id text not null references users (id) on delete cascade,
+    created_at text not null,
+    primary key (team_id, slack_user_id)
+  );
+
+  -- Webhooks can now post to a Slack incoming webhook too.
+  create table webhooks_new (
+    id text primary key,
+    workspace_id text not null references workspaces (id) on delete cascade,
+    url text not null,
+    kind text not null default 'json' check (kind in ('json', 'ntfy', 'slack')),
+    secret text not null,
+    active integer not null default 1,
+    created_by text not null references users (id),
+    created_at text not null,
+    last_status text
+  );
+  insert into webhooks_new select id, workspace_id, url, kind, secret, active, created_by, created_at, last_status from webhooks;
+  drop table webhooks;
+  alter table webhooks_new rename to webhooks;
+  create index idx_webhooks_workspace on webhooks (workspace_id);
+
+  create table slack_link_codes (
+    code_hash text primary key,
+    team_id text not null,
+    slack_user_id text not null,
+    slack_user_name text,
+    expires_at text not null
+  );
+  `,
 ];

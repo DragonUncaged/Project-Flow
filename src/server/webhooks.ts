@@ -2,15 +2,17 @@ import crypto from "node:crypto";
 
 import { getDb, newId, now } from "@/server/db";
 import { badRequest, notFound } from "@/server/errors";
+import { issueUrl } from "@/server/links";
 import { requireAdmin } from "@/server/permissions";
 
 /**
  * Outgoing webhooks. `json` posts a signed JSON body (header
  * `X-ProjectFlow-Signature: sha256=<hmac>` using the webhook's secret);
  * `ntfy` posts a short plain-text line to an ntfy topic URL, which also
- * covers Gotify-style push services that accept plain text.
+ * covers Gotify-style push services that accept plain text; `slack` posts
+ * the same line to a Slack incoming-webhook URL.
  */
-export type WebhookKind = "json" | "ntfy";
+export type WebhookKind = "json" | "ntfy" | "slack";
 
 export interface WebhookRow {
   id: string;
@@ -57,7 +59,7 @@ export function createWebhook(
 ) {
   requireAdmin(userId, workspaceId);
   const kind = (input.kind ?? "json") as WebhookKind;
-  if (kind !== "json" && kind !== "ntfy") throw badRequest("Pick json or ntfy.");
+  if (kind !== "json" && kind !== "ntfy" && kind !== "slack") throw badRequest("Pick json, ntfy or slack.");
   const id = newId();
   const secret = crypto.randomBytes(24).toString("base64url");
   getDb()
@@ -80,8 +82,12 @@ export function deleteWebhook(userId: string, webhookId: string) {
 export interface WebhookEvent {
   workspaceId: string;
   type: "issue.created" | "issue.updated" | "issue.deleted" | "comment.created";
-  /** One line a person can read, used by ntfy. */
+  /** One line a person can read, used by ntfy and Slack. */
   summary: string;
+  /** The project the event happened in. Events in a private project go only to JSON webhooks. */
+  projectId?: string;
+  /** The issue, so Slack and ntfy lines can link to it. */
+  issueId?: string;
   data: Record<string, unknown>;
 }
 
@@ -90,13 +96,39 @@ export function emitWebhook(event: WebhookEvent) {
   const hooks = getDb()
     .prepare("select * from webhooks where workspace_id = ? and active = 1")
     .all(event.workspaceId) as WebhookRow[];
-  if (hooks.length === 0 || process.env.NODE_ENV === "test") return;
-  for (const hook of hooks) void deliver(hook, event);
+  if (hooks.length === 0) return;
+  const targets = hooks.filter((hook) => hook.kind === "json" || !isPrivate(event.projectId));
+  if (process.env.NODE_ENV === "test") {
+    lastTargets = targets.map((h) => h.id);
+    return;
+  }
+  for (const hook of targets) void deliver(hook, event);
+}
+
+/** For tests: which webhooks the last event would have gone to. */
+export let lastTargets: string[] = [];
+
+function isPrivate(projectId: string | undefined) {
+  if (!projectId) return false;
+  const row = getDb().prepare("select visibility from projects where id = ?").get(projectId) as
+    | { visibility: string }
+    | undefined;
+  return row?.visibility === "private";
 }
 
 export function webhookPayload(event: WebhookEvent) {
   return JSON.stringify({ type: event.type, sent_at: now(), data: event.data });
 }
+
+/** Slack mrkdwn: escape &, <, > and link the issue when there's a URL. */
+export function slackLine(event: WebhookEvent) {
+  const text = slackEscape(event.summary);
+  const url = event.issueId ? issueUrl(event.issueId) : null;
+  return url ? `${text} <${url}|Open>` : text;
+}
+
+export const slackEscape = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function sign(secret: string, body: string) {
   return "sha256=" + crypto.createHmac("sha256", secret).update(body).digest("hex");
@@ -106,7 +138,14 @@ async function deliver(hook: WebhookRow, event: WebhookEvent) {
   let status: string;
   try {
     const response =
-      hook.kind === "ntfy"
+      hook.kind === "slack"
+        ? await fetch(hook.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: slackLine(event) }),
+            signal: AbortSignal.timeout(5000),
+          })
+        : hook.kind === "ntfy"
         ? await fetch(hook.url, {
             method: "POST",
             headers: { Title: "ProjectFlow", Tags: event.type.replace(".", "_") },
